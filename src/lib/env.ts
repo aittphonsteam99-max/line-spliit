@@ -127,6 +127,10 @@ const envSchema = z
       interpretBlankEnvVarAsUndefined,
       z.string().trim().default('gpt-5-nano'),
     ),
+    // LINE Messaging API credentials for the LINE bot. Optional: the bot is
+    // inactive while they are unset.
+    LINE_CHANNEL_SECRET: z.string().trim().optional(),
+    LINE_CHANNEL_ACCESS_TOKEN: z.string().trim().optional(),
     // Analytics is disabled unless a provider is selected. Several can be
     // listed, comma-separated, to report to all of them at once. These are read
     // on the server and passed to the client as props, so they are deliberately
