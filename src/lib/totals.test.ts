@@ -9,6 +9,7 @@ import {
   getSpendingByParticipant,
   getSpendingOverTime,
   getSpendingSummary,
+  getTotalActiveUserPaidFor,
   getTotalActiveUserShare,
   getTotalGroupIncome,
   getTotalGroupSpending,
@@ -351,13 +352,48 @@ describe('getSpendingByParticipant', () => {
 describe('getRecurringSpending', () => {
   it('summarizes active recurring expenses per period', () => {
     const result = getRecurringSpending([
-      { amount: 1000, recurrenceRule: 'MONTHLY', isReimbursement: false },
-      { amount: 500, recurrenceRule: 'MONTHLY', isReimbursement: false },
-      { amount: 700, recurrenceRule: 'WEEKLY', isReimbursement: false },
-      { amount: 100, recurrenceRule: 'DAILY', isReimbursement: false },
-      { amount: 12000, recurrenceRule: 'YEARLY', isReimbursement: false },
-      { amount: 999, recurrenceRule: 'NONE', isReimbursement: false },
-      { amount: 999, recurrenceRule: 'MONTHLY', isReimbursement: true },
+      {
+        amount: 1000,
+        recurrenceRule: 'MONTHLY',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: 500,
+        recurrenceRule: 'MONTHLY',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: 700,
+        recurrenceRule: 'WEEKLY',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: 100,
+        recurrenceRule: 'DAILY',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: 12000,
+        recurrenceRule: 'YEARLY',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: 999,
+        recurrenceRule: 'NONE',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: 999,
+        recurrenceRule: 'MONTHLY',
+        isReimbursement: true,
+        kind: 'EXPENSE',
+      },
     ])
 
     expect(result.count).toBe(5)
@@ -381,7 +417,12 @@ describe('getRecurringSpending', () => {
 
   it('returns an empty summary when there are no recurring expenses', () => {
     const result = getRecurringSpending([
-      { amount: 1000, recurrenceRule: 'NONE', isReimbursement: false },
+      {
+        amount: 1000,
+        recurrenceRule: 'NONE',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
     ])
     expect(result.count).toBe(0)
     expect(result.byPeriod).toEqual([])
@@ -544,5 +585,44 @@ describe('income entries', () => {
     expect(getSpendingByCategory(expenses)[0].total).toBe(1000)
     expect(getSpendingOverTime(expenses)[0].total).toBe(1000)
     expect(getSpendingSummary(expenses).totalSpending).toBe(1000)
+  })
+})
+
+describe('income entries in participant and recurring stats', () => {
+  const paidFor = [{ participant: { id: 'alice', name: 'Alice' }, shares: 100 }]
+  const expenses = [
+    makeExpense({ amount: 1000, kind: 'EXPENSE', paidFor }),
+    makeExpense({ amount: -400, kind: 'INCOME', paidFor }),
+  ]
+
+  it('excludes income from what the active user paid for', () => {
+    expect(getTotalActiveUserPaidFor('alice', expenses)).toBe(1000)
+  })
+
+  it('excludes income from the per-participant stats', () => {
+    const [alice] = getSpendingByParticipant(
+      [{ id: 'alice', name: 'Alice' }],
+      expenses,
+    )
+    expect(alice).toMatchObject({ paid: 1000, paidCount: 1, share: 1000 })
+  })
+
+  it('excludes recurring income from recurring spending', () => {
+    const result = getRecurringSpending([
+      {
+        amount: 1000,
+        recurrenceRule: 'MONTHLY',
+        isReimbursement: false,
+        kind: 'EXPENSE',
+      },
+      {
+        amount: -400,
+        recurrenceRule: 'MONTHLY',
+        isReimbursement: false,
+        kind: 'INCOME',
+      },
+    ])
+    expect(result.count).toBe(1)
+    expect(result.estimatedMonthly).toBe(1000)
   })
 })

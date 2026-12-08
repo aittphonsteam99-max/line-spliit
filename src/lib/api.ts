@@ -478,6 +478,7 @@ export async function getActiveRecurringExpenses(groupId: string) {
       category: true,
       recurrenceRule: true,
       isReimbursement: true,
+      kind: true,
     },
     where: {
       groupId,

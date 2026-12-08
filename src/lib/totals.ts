@@ -1,4 +1,4 @@
-import type { RecurrenceRule } from '@/generated/prisma/client'
+import type { EntryKind, RecurrenceRule } from '@/generated/prisma/client'
 import { getGroupExpenses } from '@/lib/api'
 import { getExpenseShares, getParticipantShare, ShareInput } from '@/lib/shares'
 
@@ -26,9 +26,11 @@ export function filterExpensesByDateRange<T extends { expenseDate: Date }>(
  * Income entries (`kind: 'INCOME'`, stored with a negative amount) and
  * reimbursements are not spending.
  */
-const isIncome = (expense: { kind?: string }) => expense.kind === 'INCOME'
-const isNotSpending = (expense: { isReimbursement: boolean; kind?: string }) =>
-  expense.isReimbursement || isIncome(expense)
+const isIncome = (expense: { kind: EntryKind }) => expense.kind === 'INCOME'
+const isNotSpending = (expense: {
+  isReimbursement: boolean
+  kind: EntryKind
+}) => expense.isReimbursement || isIncome(expense)
 
 export function getTotalGroupSpending(
   expenses: NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>,
@@ -68,7 +70,7 @@ type Expense = NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>[number]
 type SplittableExpense = Pick<
   Expense,
   'amount' | 'paidFor' | 'splitMode' | 'isReimbursement'
-> & { id?: string | null; kind?: string }
+> & { id?: string | null; kind: EntryKind }
 
 /**
  * Maps an expense into the shape {@link getExpenseShares} takes. The id decides
@@ -167,7 +169,7 @@ export function getExpensesByCategory<
   T extends {
     category: { id: number } | null
     isReimbursement: boolean
-    kind?: string
+    kind: EntryKind
     expenseDate: Date
   },
 >(expenses: T[], categoryId: number): T[] {
@@ -187,7 +189,7 @@ export function getExpensesByCategory<
  * and sorts newest first.
  */
 export function getExpensesByMonth<
-  T extends { isReimbursement: boolean; kind?: string; expenseDate: Date },
+  T extends { isReimbursement: boolean; kind: EntryKind; expenseDate: Date },
 >(expenses: T[], month: string): T[] {
   return expenses
     .filter(
@@ -388,7 +390,7 @@ export function getRecurringSpending(
     amount: number
     recurrenceRule: RecurrenceRule | null
     isReimbursement: boolean
-    kind?: string
+    kind: EntryKind
   }[],
 ): RecurringSpending {
   const byPeriod = RECURRENCE_PERIODS.map((period) => {

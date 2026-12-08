@@ -369,11 +369,8 @@ export function ExpenseForm({
     return onSubmit(values, activeUserId ?? undefined)
   }
 
-  const [isIncome, setIsIncome] = useState(
-    form.getValues().kind === 'INCOME' || Number(form.getValues().amount) < 0,
-  )
+  const isIncome = form.watch('kind') === 'INCOME'
   const changeKind = (income: boolean) => {
-    setIsIncome(income)
     form.setValue('kind', income ? 'INCOME' : 'EXPENSE')
     if (income) form.setValue('isReimbursement', false)
   }
@@ -517,7 +514,6 @@ export function ExpenseForm({
       )
       if (converted !== null) {
         const v = enforceCurrencyPattern(converted, groupCurrency)
-        if (Number(v) < 0) changeKind(true)
         form.setValue('amount', Number(v))
       }
     }
@@ -660,21 +656,35 @@ export function ExpenseForm({
             </CardTitle>
           </CardHeader>
           <CardContent className="grid sm:grid-cols-2 gap-6">
-            <RadioGroup
-              className="flex gap-4 sm:col-span-2"
-              value={isIncome ? 'INCOME' : 'EXPENSE'}
-              onValueChange={(value) => changeKind(value === 'INCOME')}
-              aria-label={t('kindField.label')}
-            >
-              <div className="flex items-center gap-2">
-                <RadioGroupItem value="EXPENSE" id="kind-expense" />
-                <Label htmlFor="kind-expense">{t('kindField.expense')}</Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <RadioGroupItem value="INCOME" id="kind-income" />
-                <Label htmlFor="kind-income">{t('kindField.income')}</Label>
-              </div>
-            </RadioGroup>
+            <FormField
+              control={form.control}
+              name="kind"
+              render={({ field }) => (
+                <FormItem className="sm:col-span-2">
+                  <FormControl>
+                    <RadioGroup
+                      className="flex gap-4"
+                      value={field.value}
+                      onValueChange={(value) => changeKind(value === 'INCOME')}
+                      aria-label={t('kindField.label')}
+                    >
+                      <div className="flex items-center gap-2">
+                        <RadioGroupItem value="EXPENSE" id="kind-expense" />
+                        <Label htmlFor="kind-expense">
+                          {t('kindField.expense')}
+                        </Label>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <RadioGroupItem value="INCOME" id="kind-income" />
+                        <Label htmlFor="kind-income">
+                          {t('kindField.income')}
+                        </Label>
+                      </div>
+                    </RadioGroup>
+                  </FormControl>
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="title"
@@ -951,7 +961,6 @@ export function ExpenseForm({
                             event.target.value,
                             groupCurrency,
                           )
-                          if (Number(v) < 0) changeKind(true)
                           onChange(v)
                         }}
                         onFocus={(e) => {
@@ -1209,6 +1218,7 @@ export function ExpenseForm({
                                           // with) makes the amounts here match
                                           // the balances tab once saved.
                                           id: expense?.id ?? expenseId,
+                                          kind: isIncome ? 'INCOME' : 'EXPENSE',
                                           amount: amountAsMinorUnits(
                                             Number(form.watch('amount')),
                                             groupCurrency,

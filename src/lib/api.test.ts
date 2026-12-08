@@ -272,6 +272,23 @@ describe('updateExpense', () => {
 
   beforeEach(() => jest.clearAllMocks())
 
+  it('writes the entry kind', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue({
+      id: 'group-1',
+      participants: [{ id: 'participant-1' }],
+    } as never)
+    jest
+      .mocked(prisma.expense.findUnique)
+      .mockResolvedValue(existingExpense as never)
+    await updateExpense(
+      'group-1',
+      'expense-1',
+      formValues({ kind: 'INCOME', amount: -1000 }),
+    )
+    const { data } = jest.mocked(prisma.expense.update).mock.calls[0][0]
+    expect(data.kind).toBe('INCOME')
+  })
+
   it('reschedules the next occurrence from the new expense date', async () => {
     const link = await linkUpdate(
       formValues({ expenseDate: new Date(Date.UTC(2025, 0, 31)) }),
