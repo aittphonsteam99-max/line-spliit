@@ -66,9 +66,12 @@ export function ExpenseCard({
     expense.originalAmount != null &&
     expense.originalCurrency &&
     expense.originalCurrency !== currency.code
-      ? formatCurrency(
+      ? (expense.kind === 'INCOME' ? '+' : '') +
+        formatCurrency(
           getCurrency(expense.originalCurrency, locale),
-          expense.originalAmount,
+          expense.kind === 'INCOME'
+            ? Math.abs(expense.originalAmount)
+            : expense.originalAmount,
           locale,
         )
       : null
@@ -110,7 +113,7 @@ export function ExpenseCard({
           )}
         >
           {expense.kind === 'INCOME'
-            ? `+${formatCurrency(currency, -expense.amount, locale)}`
+            ? `+${formatCurrency(currency, Math.abs(expense.amount), locale)}`
             : formatCurrency(currency, expense.amount, locale)}
         </div>
         {originalAmount && (

@@ -17,6 +17,7 @@ jest.mock('./prisma', () => ({
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    expensePaidFor: { findMany: jest.fn() },
     group: { findUnique: jest.fn(), update: jest.fn() },
     recurringExpenseLink: { findMany: jest.fn() },
   },
@@ -390,18 +391,54 @@ describe('updateGroup LINE-linked protection', () => {
 
   beforeEach(() => {
     jest.mocked(prisma.group.update).mockReset()
+    jest.mocked(prisma.expense.findMany).mockReset().mockResolvedValue([])
+    jest
+      .mocked(prisma.expensePaidFor.findMany)
+      .mockReset()
+      .mockResolvedValue([])
   })
 
-  it('rejects removing participants from a LINE-linked group', async () => {
+  it('rejects removing a payer from a LINE-linked group', async () => {
     jest.mocked(prisma.group.findUnique).mockResolvedValue({
       id: 'g1',
       lineChatId: 'C1',
       participants,
     } as never)
+    jest
+      .mocked(prisma.expense.findMany)
+      .mockResolvedValue([{ paidById: 'p2' }] as never)
     await expect(updateGroup('g1', form)).rejects.toThrow(
-      'Cannot remove participants from a LINE-linked group',
+      'Cannot remove participants with expenses from a LINE-linked group',
     )
     expect(prisma.group.update).not.toHaveBeenCalled()
+  })
+
+  it('rejects removing a split member from a LINE-linked group', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue({
+      id: 'g1',
+      lineChatId: 'C1',
+      participants,
+    } as never)
+    jest
+      .mocked(prisma.expensePaidFor.findMany)
+      .mockResolvedValue([{ participantId: 'p2' }] as never)
+    await expect(updateGroup('g1', form)).rejects.toThrow(
+      'Cannot remove participants with expenses from a LINE-linked group',
+    )
+    expect(prisma.group.update).not.toHaveBeenCalled()
+  })
+
+  it('allows removing an unused participant from a LINE-linked group', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue({
+      id: 'g1',
+      lineChatId: 'C1',
+      participants,
+    } as never)
+    jest
+      .mocked(prisma.expense.findMany)
+      .mockResolvedValue([{ paidById: 'p1' }] as never)
+    await updateGroup('g1', form)
+    expect(prisma.group.update).toHaveBeenCalled()
   })
 
   it('allows removing participants from a non-linked group', async () => {

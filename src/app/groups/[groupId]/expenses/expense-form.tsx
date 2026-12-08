@@ -76,6 +76,7 @@ import { match } from 'ts-pattern'
 import { DeletePopup } from '../../../../components/delete-popup'
 import { extractCategoryFromTitle } from '../../../../components/expense-form-actions'
 import { Textarea } from '../../../../components/ui/textarea'
+import { applyIncomeSigns } from './income-signs'
 
 /**
  * Keeps only what can be part of a number in the typed value. Given a
@@ -355,18 +356,8 @@ export function ExpenseForm({
       // still be saved with a rate but no amount to apply it to.
       delete values.conversionRate
     }
-    if (values.kind === 'INCOME') {
-      // Income is stored negative; the form kept the positive value.
-      values.amount = -Math.abs(values.amount)
-      if (values.originalAmount !== undefined)
-        values.originalAmount = -Math.abs(values.originalAmount)
-      if (values.splitMode === 'BY_AMOUNT')
-        values.paidFor = values.paidFor.map(({ participant, shares }) => ({
-          participant,
-          shares: -Math.abs(Number(shares)),
-        }))
-    }
-    return onSubmit(values, activeUserId ?? undefined)
+    // Income is stored negative; a negative expense is saved as income.
+    return onSubmit(applyIncomeSigns(values), activeUserId ?? undefined)
   }
 
   const isIncome = form.watch('kind') === 'INCOME'

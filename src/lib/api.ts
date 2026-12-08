@@ -364,13 +364,20 @@ export async function updateGroup(
   const existingGroup = await getGroup(groupId)
   if (!existingGroup) throw new Error('Invalid group ID')
 
-  if (
-    existingGroup.lineChatId &&
-    existingGroup.participants.some(
+  // LINE-linked groups: participants with expenses (paidBy or paidFor) must
+  // not be removed (it would cascade-delete their history); unused ones may.
+  if (existingGroup.lineChatId) {
+    const removed = existingGroup.participants.filter(
       (p) => !groupFormValues.participants.some((p2) => p2.id === p.id),
     )
-  ) {
-    throw new Error('Cannot remove participants from a LINE-linked group')
+    if (removed.length > 0) {
+      const withExpenses = await getGroupExpensesParticipants(groupId)
+      if (removed.some((p) => withExpenses.includes(p.id))) {
+        throw new Error(
+          'Cannot remove participants with expenses from a LINE-linked group',
+        )
+      }
+    }
   }
 
   await logActivity(groupId, ActivityType.UPDATE_GROUP, { participantId })
