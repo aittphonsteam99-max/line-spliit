@@ -1,4 +1,9 @@
-import { createExpense, getGroupExpenses, updateExpense } from './api'
+import {
+  createExpense,
+  getGroupExpenses,
+  updateExpense,
+  updateGroup,
+} from './api'
 import { prisma } from './prisma'
 import { ExpenseFormValues } from './schemas'
 
@@ -12,7 +17,7 @@ jest.mock('./prisma', () => ({
       findUnique: jest.fn(),
       update: jest.fn(),
     },
-    group: { findUnique: jest.fn() },
+    group: { findUnique: jest.fn(), update: jest.fn() },
     recurringExpenseLink: { findMany: jest.fn() },
   },
 }))
@@ -367,5 +372,45 @@ describe('createExpense', () => {
     const { data } = jest.mocked(prisma.expense.create).mock.calls[0][0]
     expect(data.kind).toBe('INCOME')
     expect(data.amount).toBe(-500)
+  })
+})
+
+describe('updateGroup LINE-linked protection', () => {
+  const participants = [
+    { id: 'p1', name: 'A' },
+    { id: 'p2', name: 'B' },
+  ]
+  const form = {
+    name: 'G',
+    information: '',
+    currency: '$',
+    currencyCode: 'USD',
+    participants: [{ id: 'p1', name: 'A' }],
+  } as never
+
+  beforeEach(() => {
+    jest.mocked(prisma.group.update).mockReset()
+  })
+
+  it('rejects removing participants from a LINE-linked group', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue({
+      id: 'g1',
+      lineChatId: 'C1',
+      participants,
+    } as never)
+    await expect(updateGroup('g1', form)).rejects.toThrow(
+      'Cannot remove participants from a LINE-linked group',
+    )
+    expect(prisma.group.update).not.toHaveBeenCalled()
+  })
+
+  it('allows removing participants from a non-linked group', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue({
+      id: 'g1',
+      lineChatId: null,
+      participants,
+    } as never)
+    await updateGroup('g1', form)
+    expect(prisma.group.update).toHaveBeenCalled()
   })
 })

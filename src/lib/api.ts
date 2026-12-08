@@ -364,6 +364,15 @@ export async function updateGroup(
   const existingGroup = await getGroup(groupId)
   if (!existingGroup) throw new Error('Invalid group ID')
 
+  if (
+    existingGroup.lineChatId &&
+    existingGroup.participants.some(
+      (p) => !groupFormValues.participants.some((p2) => p2.id === p.id),
+    )
+  ) {
+    throw new Error('Cannot remove participants from a LINE-linked group')
+  }
+
   await logActivity(groupId, ActivityType.UPDATE_GROUP, { participantId })
 
   return prisma.group.update({

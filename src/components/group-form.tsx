@@ -56,6 +56,8 @@ export type Props = {
     participantId?: string,
   ) => Promise<void>
   protectedParticipantIds?: string[]
+  /** Group is linked to a LINE chat: existing participants cannot be removed. */
+  lineLinked?: boolean
   /** Resolved on the server, since the runtime variable is not public. */
   defaultCurrencyCode?: string
   /** Whether to offer deleting the group (ENABLE_GROUP_DELETION). */
@@ -66,6 +68,7 @@ export function GroupForm({
   group,
   onSubmit,
   protectedParticipantIds = [],
+  lineLinked = false,
   defaultCurrencyCode = 'USD',
   enableGroupDeletion = false,
 }: Props) {
@@ -300,7 +303,7 @@ export function GroupForm({
                                   {t('Participants.protectedParticipant')}
                                 </HoverCardContent>
                               </HoverCard>
-                            ) : (
+                            ) : item.id && lineLinked ? null : (
                               <Button
                                 variant="ghost"
                                 className="text-destructive"

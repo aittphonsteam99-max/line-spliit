@@ -25,6 +25,7 @@ export const EditGroup = ({
         await utils.groups.invalidate()
       }}
       protectedParticipantIds={data?.participantsWithExpenses}
+      lineLinked={!!data?.group?.lineChatId}
       enableGroupDeletion={runtimeFeatureFlags.enableGroupDeletion}
     />
   )
