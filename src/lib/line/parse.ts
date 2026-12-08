@@ -65,6 +65,11 @@ function parseLine(body: string, kind: EntryKind): ParsedEntry | null {
   const title = m[1].trim()
   const amountMinor = parseAmount(m[2])
   if (!title || amountMinor === null) return null
+  // Reject emoticon-like titles (e.g. "_-"), doubled/mixed signs and mentions
+  // written before the amount.
+  if (!/[\p{L}\p{N}]/u.test(title)) return null
+  if (title.includes('@')) return null
+  if (/^[-+]/.test(title)) return null
   let mentionSelf = false
   const mentionNames: string[] = []
   if (m[3]) {

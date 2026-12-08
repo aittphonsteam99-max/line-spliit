@@ -101,6 +101,40 @@ describe('parseMessage', () => {
     })
   })
 
+  it.each([
+    '-_- 555',
+    '-.- 555',
+    '--ข้าว 60',
+    '+-ข้าว 60',
+    '-ข้าว @เอ 60',
+    '+60',
+  ])('rejects %s as invalid', (line) => {
+    expect(parseMessage(line, 'group')).toEqual({
+      type: 'entries',
+      entries: [],
+      invalidLines: [line],
+    })
+  })
+  it('parses Thai digits with decimals', () => {
+    expect(parseMessage('ข้าว ๖๐.๕๐', 'user')).toMatchObject({
+      entries: [entry('EXPENSE', 'ข้าว', 6050)],
+    })
+  })
+  it('handles CRLF between lines', () => {
+    expect(parseMessage('-ข้าว 60\r\n+เงิน 10', 'group')).toEqual({
+      type: 'entries',
+      entries: [entry('EXPENSE', 'ข้าว', 6000), entry('INCOME', 'เงิน', 1000)],
+      invalidLines: [],
+    })
+  })
+  it('room behaves like group', () => {
+    expect(parseMessage('-ข้าว 60', 'room')).toMatchObject({
+      entries: [entry('EXPENSE', 'ข้าว', 6000)],
+    })
+    expect(parseMessage('ข้าว 60', 'room')).toEqual({ type: 'ignore' })
+    expect(parseMessage('/ทริป', 'room')).toEqual({ type: 'ignore' })
+  })
+
   describe('commands', () => {
     const cmd = (command: object) => ({ type: 'command', command })
     it.each([
