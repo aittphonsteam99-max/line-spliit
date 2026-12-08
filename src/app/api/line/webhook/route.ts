@@ -1,10 +1,27 @@
+import { effectiveBaseUrl, env } from '@/lib/env'
+import { createLineClient } from '@/lib/line/client'
+import { handleEvent } from '@/lib/line/handler'
+import { prismaLineStore } from '@/lib/line/store'
 import { validateSignature, type webhook } from '@line/bot-sdk'
-import { effectiveBaseUrl, env } from '../../../../lib/env'
-import { createLineClient } from '../../../../lib/line/client'
-import { handleEvent } from '../../../../lib/line/handler'
-import { prismaLineStore } from '../../../../lib/line/store'
 
 export const runtime = 'nodejs'
+
+function chatKey(event: webhook.Event, index: number): string {
+  const s = event.source
+  if (s?.type === 'group') return `group:${s.groupId}`
+  if (s?.type === 'room') return `room:${s.roomId}`
+  if (s?.type === 'user' && s.userId) return `user:${s.userId}`
+  return `event:${index}` // no chat: runs on its own
+}
+
+/** Never logs message text: only the error's name and Prisma code. */
+function describeError(reason: unknown) {
+  if (!(reason instanceof Error)) return { error: 'unknown' }
+  const code = (reason as { code?: unknown }).code
+  return typeof code === 'string'
+    ? { error: reason.name, code }
+    : { error: reason.name }
+}
 
 export async function POST(req: Request) {
   const secret = env.LINE_CHANNEL_SECRET
@@ -32,18 +49,30 @@ export async function POST(req: Request) {
     baseUrl: effectiveBaseUrl,
     now: () => new Date(),
   }
-  const results = await Promise.allSettled(
-    events.map((event) => handleEvent(event, deps)),
-  )
+  // Events of one chat run in arrival order (e.g. "-ข้าว 100" then "ลบ");
+  // different chats run concurrently.
+  const chains = new Map<string, Promise<unknown>>()
+  const results = events.map((event, i) => {
+    const key = chatKey(event, i)
+    const run = (chains.get(key) ?? Promise.resolve()).then(() =>
+      handleEvent(event, deps),
+    )
+    // A failure must not stop the chat's later events.
+    chains.set(
+      key,
+      run.catch(() => undefined),
+    )
+    return run
+  })
+  const settled = await Promise.allSettled(results)
   // Always 200 once the signature is valid: commands are not idempotent, so
   // LINE must not redeliver on failure.
-  results.forEach((result, i) => {
+  settled.forEach((result, i) => {
     if (result.status === 'rejected') {
       console.error('LINE webhook handler failed', {
         type: events[i]?.type,
         webhookEventId: events[i]?.webhookEventId,
-        error:
-          result.reason instanceof Error ? result.reason.message : 'unknown',
+        ...describeError(result.reason),
       })
     }
   })
