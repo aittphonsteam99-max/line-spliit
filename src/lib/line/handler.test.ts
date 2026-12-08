@@ -100,8 +100,10 @@ function makeStore() {
       return p ? { id: p.id } : null
     },
     async hasEventBeenRecorded(groupId, webhookEventId) {
+      // Mirrors the Prisma store: notes startsWith `line:${webhookEventId}`.
       return entries.some(
-        (e) => e.groupId === groupId && e.webhookEventId === webhookEventId,
+        (e) =>
+          e.groupId === groupId && e.webhookEventId.startsWith(webhookEventId),
       )
     },
     async createEntry(p) {
@@ -424,13 +426,140 @@ describe('handleEvent: group entries', () => {
     expect(t.lastReply()).toContain('ซี')
   })
 
-  it('deduplicates the same webhookEventId', async () => {
+  it('a fully duplicate redelivery re-confirms and creates 0 rows', async () => {
     const t = setup()
-    const ev = textEvent('-ข้าว 600', groupSrc('U1'), { id: 'dup' })
+    const ev = textEvent('-ข้าว 600\n-น้ำ 20', groupSrc('U1'), { id: 'dup' })
     await t.send(ev)
+    expect(t.entries.map((e) => e.webhookEventId)).toEqual(['dup/0/', 'dup/1/'])
+    const first = t.lastReply()
     await t.send(ev)
-    expect(t.entries).toHaveLength(1)
-    expect(t.replies).toHaveLength(1)
+    expect(t.entries).toHaveLength(2)
+    expect(t.replies).toHaveLength(2)
+    expect(t.lastReply()).toBe(first)
+    expect(t.lastReply()).toContain('✅ ข้าว 600 ฿')
+    expect(t.lastReply()).toContain('✅ น้ำ 20 ฿')
+  })
+
+  it('redelivery after a failure on line 2 of 3 saves only missing lines', async () => {
+    const t = setup()
+    const create = t.store.createEntry
+    let calls = 0
+    t.store.createEntry = async (p) => {
+      if (++calls === 2) throw new Error('db hiccup')
+      return create(p)
+    }
+    const ev = textEvent('-ข้าว 600\n-น้ำ 20\n-ขนม 45', groupSrc('U1'), {
+      id: 'ev',
+    })
+    await expect(t.send(ev)).rejects.toThrow('db hiccup')
+    expect(t.entries.map((e) => e.title)).toEqual(['ข้าว'])
+    expect(t.replies).toHaveLength(0)
+
+    await t.send(ev)
+    expect(t.entries).toHaveLength(3)
+    expect(t.entries.map((e) => e.webhookEventId).sort()).toEqual([
+      'ev/0/',
+      'ev/1/',
+      'ev/2/',
+    ])
+    expect(new Set(t.entries.map((e) => e.title))).toEqual(
+      new Set(['ข้าว', 'น้ำ', 'ขนม']),
+    )
+    for (const line of ['✅ ข้าว 600 ฿', '✅ น้ำ 20 ฿', '✅ ขนม 45 ฿']) {
+      expect(t.lastReply()).toContain(line)
+    }
+  })
+
+  it('line /1/ is not mistaken for /10/ (prefix-safe ids)', async () => {
+    const t = setup()
+    const text = Array.from({ length: 11 }, (_, i) => `-x${i} ${i + 1}`).join(
+      '\n',
+    )
+    const ev = textEvent(text, groupSrc('U1'), { id: 'big' })
+    // Pretend only line 10 was saved by an earlier attempt.
+    const create = t.store.createEntry
+    let n = 0
+    t.store.createEntry = async (p) => {
+      if (n++ === 0) return create({ ...p, webhookEventId: 'big/10/' })
+      throw new Error('stop')
+    }
+    await expect(t.send(ev)).rejects.toThrow('stop')
+    t.store.createEntry = create
+    await t.send(ev)
+    expect(t.entries).toHaveLength(11)
+  })
+
+  it('tagged + untagged lines land in one group, named in the reply', async () => {
+    const t = setup()
+    await t.seedGroup('G1', [
+      ['U2', 'บี'],
+      ['U3', 'ซี'],
+    ])
+    await t.send(textEvent('/ทริป เชียงใหม่', groupSrc('U1')))
+    await t.send(textEvent('/เข้าร่วม', groupSrc('U2')))
+    await t.send(textEvent('-ข้าว 600 @บี\n-น้ำ 20', groupSrc('U1')))
+    const trip = [...t.groups.values()].find((g) => g.mode === 'TRIP')!
+    expect(t.entries.map((e) => e.groupId)).toEqual([trip.id, trip.id])
+    expect(t.entries[1].splitAmongIds).toHaveLength(2)
+    expect(t.lastReply()).toContain('บันทึกในทริปเชียงใหม่')
+    expect(t.lastReply()).toContain('หาร 1 คน')
+    expect(t.lastReply()).toContain('หาร 2 คน')
+  })
+
+  it('resolves the target once: a trip opened mid-message does not split write and reply', async () => {
+    const t = setup()
+    await t.seedGroup('G1', [['U2', 'บี']])
+    const resolve = t.store.resolveTarget
+    let calls = 0
+    t.store.resolveTarget = async (src, owner) => {
+      const r = await resolve(src, owner)
+      // A concurrent /ทริป lands right after the first resolution.
+      if (++calls === 1) await t.store.startTrip(src.chatId, 'แทรก')
+      return r
+    }
+    await t.send(textEvent('-ข้าว 600 @บี\n-น้ำ 20', groupSrc('U1')))
+    const shared = [...t.groups.values()].find((g) => g.mode === 'SHARED')!
+    expect(calls).toBe(1)
+    expect(t.entries.map((e) => e.groupId)).toEqual([shared.id, shared.id])
+    expect(t.entries[1].splitAmongIds).toHaveLength(2)
+    expect(t.lastReply()).toContain('บันทึกในกลุ่ม กลุ่ม')
+    expect(t.lastReply()).not.toContain('แทรก')
+  })
+
+  it('a leaver who posts an entry is active again and pays', async () => {
+    const t = setup()
+    const g = await t.seedGroup('G1', [
+      ['U1', 'เอ'],
+      ['U2', 'บี'],
+    ])
+    await t.send(textEvent('/ออก', groupSrc('U1')))
+    const me = g.participants.find((p) => p.lineUserId === 'U1')!
+    expect(me.active).toBe(false)
+    await t.send(textEvent('-ข้าว 100', groupSrc('U1')))
+    expect(me.active).toBe(true)
+    expect(t.entries[0].payerId).toBe(me.id)
+    expect(t.entries[0].splitAmongIds).toContain(me.id)
+    expect(t.lastReply()).toContain('หาร 2 คน')
+  })
+
+  it('a LINE mention of the sender (by userId) is a normal tag', async () => {
+    const t = setup()
+    const g = await t.seedGroup('G1', [['U2', 'บี']])
+    const text = '-ข้าว 600 @เอ @บี'
+    await t.send(
+      textEvent(text, groupSrc('U1'), {
+        mentionees: [
+          { type: 'user', index: text.indexOf('@เอ'), length: 3, userId: 'U1' },
+        ],
+      }),
+    )
+    const id = (lu: string) =>
+      g.participants.find((p) => p.lineUserId === lu)!.id
+    expect(t.entries[0].payerId).toBe(id('U1'))
+    expect(t.entries[0].splitAmongIds.sort()).toEqual(
+      [id('U1'), id('U2')].sort(),
+    )
+    expect(t.lastReply()).toContain('หาร 2 คน')
   })
 
   it('ignores group chatter silently', async () => {

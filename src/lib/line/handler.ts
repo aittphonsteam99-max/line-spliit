@@ -151,9 +151,9 @@ async function handleEntries(
     return
   }
 
-  let target = await resolveTarget(ctx)
+  // Resolved once: the same group is written to, split over and named.
+  const target = await resolveTarget(ctx)
   const groupId = target.group.id
-  if (await store.hasEventBeenRecorded(groupId, webhookEventId)) return
 
   // Resolve every tag before writing anything: one unknown name saves nothing.
   const names = [...new Set(entries.flatMap((e) => e.mentionNames))]
@@ -190,6 +190,8 @@ async function handleEntries(
     userId,
     await ctx.senderName(),
   )
+  // ensureParticipant (re)activates: these join the target's active set.
+  const ensuredIds = [payer.id]
   for (const [name, lineUserId] of byLineUser) {
     const displayName = await ctx.deps.client.getDisplayName({
       chatType: src.chatType,
@@ -198,41 +200,45 @@ async function handleEntries(
     })
     const p = await store.ensureParticipant(groupId, lineUserId, displayName)
     byParticipant.set(name, p.id)
+    ensuredIds.push(p.id)
   }
-
-  let activeIds: string[] | undefined
+  const activeIds = [
+    ...new Set([
+      ...target.group.participants.filter((p) => p.active).map((p) => p.id),
+      ...ensuredIds,
+    ]),
+  ]
   const saved: {
     kind: ParsedEntry['kind']
     title: string
     amountMinor: number
     splitCount: number
   }[] = []
-  for (const e of entries) {
+  for (const [i, e] of entries.entries()) {
     let split: string[]
     if (e.mentionNames.length > 0 || e.mentionSelf) {
       const ids = e.mentionNames.map((n) => byParticipant.get(n)!)
       if (e.mentionSelf) ids.push(payer.id)
       split = [...new Set(ids)]
     } else {
-      if (!activeIds) {
-        // Re-read so the just-ensured sender is included.
-        target = await resolveTarget(ctx)
-        activeIds = target.group.participants
-          .filter((p) => p.active)
-          .map((p) => p.id)
-      }
       split = activeIds
     }
-    await store.createEntry({
-      groupId,
-      payerId: payer.id,
-      splitAmongIds: split,
-      kind: e.kind,
-      title: e.title,
-      amountMinor: e.amountMinor,
-      webhookEventId,
-      now: ctx.deps.now(),
-    })
+    // Dedupe per line so a redelivery after a partial failure saves only
+    // the missing lines; the trailing '/' keeps '/1/' from matching '/10/'.
+    const lineEventId = `${webhookEventId}/${i}/`
+    if (!(await store.hasEventBeenRecorded(groupId, lineEventId))) {
+      await store.createEntry({
+        groupId,
+        payerId: payer.id,
+        splitAmongIds: split,
+        kind: e.kind,
+        title: e.title,
+        amountMinor: e.amountMinor,
+        webhookEventId: lineEventId,
+        now: ctx.deps.now(),
+      })
+    }
+    // The reply confirms every valid line, already-saved ones included.
     saved.push({
       kind: e.kind,
       title: e.title,
