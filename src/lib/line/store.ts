@@ -1,9 +1,9 @@
-import { createExpense, deleteExpense, getGroupExpenses } from '../api'
-import { prisma } from '../prisma'
-import { randomId } from '../random'
-import { ExpenseFormValues } from '../schemas'
-import { bangkokToday, GroupLike } from './format'
-import { ChatType, EntryKind, guessCategoryId } from './parse'
+import { createExpense, deleteExpense, getGroupExpenses } from '@/lib/api'
+import { bangkokToday, GroupLike } from '@/lib/line/format'
+import { ChatType, EntryKind, guessCategoryId } from '@/lib/line/parse'
+import { prisma } from '@/lib/prisma'
+import { randomId } from '@/lib/random'
+import { ExpenseFormInput, expenseFormSchema } from '@/lib/schemas'
 
 type Expense = NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>[number]
 
@@ -12,15 +12,21 @@ export type Target = { chatId: string; group: GroupLike; isTrip: boolean }
 
 export interface LineStore {
   resolveTarget(src: Source, ownerName?: string): Promise<Target>
+  /**
+   * Creates the participant (active) if missing. With `activate` (default
+   * true) an existing inactive participant is re-activated; with false it is
+   * left as is.
+   */
   ensureParticipant(
     groupId: string,
     lineUserId: string,
     name: string,
+    opts?: { activate?: boolean },
   ): Promise<{ id: string; name: string }>
-  findParticipantByName(
+  findParticipantsByName(
     groupId: string,
     name: string,
-  ): Promise<{ id: string } | null>
+  ): Promise<{ id: string }[]>
   hasEventBeenRecorded(
     groupId: string,
     webhookEventId: string,
@@ -54,6 +60,7 @@ type GroupRow = {
   name: string
   mode: GroupLike['mode']
   participants: { id: string; name: string; active: boolean }[]
+  deleteAt?: Date | null
 }
 
 function toGroupLike(g: GroupRow): GroupLike {
@@ -69,6 +76,16 @@ function toGroupLike(g: GroupRow): GroupLike {
   }
 }
 
+/** Spliit participant names are 2-50 chars: truncate, then pad with "_". */
+export function fitParticipantName(name: string): string {
+  let out = ''
+  for (const ch of name) {
+    if (out.length + ch.length > 50) break
+    out += ch
+  }
+  return out.padEnd(2, '_')
+}
+
 function isUniqueViolation(e: unknown): boolean {
   return (e as { code?: string } | null)?.code === 'P2002'
 }
@@ -78,7 +95,9 @@ async function findGroup(id: string): Promise<GroupLike | null> {
     where: { id },
     include: { participants: true },
   })
-  return g ? toGroupLike(g as GroupRow) : null
+  // A group scheduled for deletion is treated like a deleted one.
+  if (!g || g.deleteAt) return null
+  return toGroupLike(g as GroupRow)
 }
 
 async function createLineGroup(p: {
@@ -98,7 +117,7 @@ async function createLineGroup(p: {
       participants: {
         create: (p.participants ?? []).map((x) => ({
           id: randomId(),
-          name: x.name,
+          name: fitParticipantName(x.name),
           lineUserId: x.lineUserId,
         })),
       },
@@ -168,21 +187,27 @@ async function resolveTarget(src: Source, ownerName?: string): Promise<Target> {
 export const prismaLineStore: LineStore = {
   resolveTarget,
 
-  async ensureParticipant(groupId, lineUserId, name) {
+  async ensureParticipant(groupId, lineUserId, name, opts) {
+    const activate = opts?.activate ?? true
     const p = await prisma.participant.upsert({
       where: { groupId_lineUserId: { groupId, lineUserId } },
-      create: { id: randomId(), groupId, lineUserId, name, active: true },
-      update: { active: true },
+      create: {
+        id: randomId(),
+        groupId,
+        lineUserId,
+        name: fitParticipantName(name),
+        active: true,
+      },
+      update: activate ? { active: true } : {},
     })
     return { id: p.id, name: p.name }
   },
 
-  async findParticipantByName(groupId, name) {
-    const p = await prisma.participant.findFirst({
+  findParticipantsByName(groupId, name) {
+    return prisma.participant.findMany({
       where: { groupId, name },
       select: { id: true },
     })
-    return p ? { id: p.id } : null
   },
 
   async hasEventBeenRecorded(groupId, webhookEventId) {
@@ -194,7 +219,7 @@ export const prismaLineStore: LineStore = {
   },
 
   async createEntry(p) {
-    const values = {
+    const input = {
       expenseDate: bangkokToday(p.now),
       title: p.title,
       category: guessCategoryId(p.title, p.kind),
@@ -209,14 +234,22 @@ export const prismaLineStore: LineStore = {
       documents: [],
       notes: `line:${p.webhookEventId}`,
       kind: p.kind,
-    } as ExpenseFormValues
+    } satisfies ExpenseFormInput
+    // Same validation as the web form (title 2-200, amount cap, paidFor...).
+    const values = expenseFormSchema.parse(input)
     await createExpense(values, p.groupId, p.payerId)
   },
 
   async deleteLastOwnEntry(groupId, participantId) {
+    // Undo the newest entry typed in LINE (notes "line:<eventId>/<i>/").
     const last = await prisma.expense.findFirst({
-      where: { groupId, paidById: participantId },
-      orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+      where: {
+        groupId,
+        paidById: participantId,
+        isReimbursement: false,
+        notes: { startsWith: 'line:' },
+      },
+      orderBy: { createdAt: 'desc' },
       select: { id: true, title: true, amount: true },
     })
     if (!last) return null
@@ -253,21 +286,17 @@ export const prismaLineStore: LineStore = {
   async endTrip(chatId) {
     const chat = await prisma.lineChat.findUnique({ where: { id: chatId } })
     if (!chat?.activeTripId) return 'none-active'
-    const trip = await findGroup(chat.activeTripId)
-    if (!trip) {
-      await prisma.lineChat.update({
-        where: { id: chat.id },
-        data: { activeTripId: null },
-      })
-      return 'none-active'
-    }
+    const tripId = chat.activeTripId
+    const trip = await findGroup(tripId)
+    // Clear the slot only if it still points at this trip (CAS).
+    const cleared = await prisma.lineChat.updateMany({
+      where: { id: chat.id, activeTripId: tripId },
+      data: { activeTripId: null },
+    })
+    if (!trip || cleared.count === 0) return 'none-active'
     await prisma.group.update({
       where: { id: trip.id },
       data: { status: 'CLOSED' },
-    })
-    await prisma.lineChat.update({
-      where: { id: chat.id },
-      data: { activeTripId: null },
     })
     return trip
   },

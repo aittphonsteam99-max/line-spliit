@@ -1,8 +1,8 @@
-import { createExpense, deleteExpense, getGroupExpenses } from '../api'
-import { prisma } from '../prisma'
-import { prismaLineStore as store } from './store'
+import { createExpense, deleteExpense, getGroupExpenses } from '@/lib/api'
+import { prismaLineStore as store } from '@/lib/line/store'
+import { prisma } from '@/lib/prisma'
 
-jest.mock('../prisma', () => ({
+jest.mock('@/lib/prisma', () => ({
   prisma: {
     lineChat: {
       findUnique: jest.fn(),
@@ -18,25 +18,31 @@ jest.mock('../prisma', () => ({
     },
     participant: {
       upsert: jest.fn(),
-      findFirst: jest.fn(),
+      findMany: jest.fn(),
       updateMany: jest.fn(),
     },
     expense: { findFirst: jest.fn() },
   },
 }))
-jest.mock('../api', () => ({
+jest.mock('@/lib/api', () => ({
   createExpense: jest.fn(),
   deleteExpense: jest.fn(),
   getGroupExpenses: jest.fn(),
 }))
-jest.mock('../random', () => ({ randomId: () => 'rid' }))
+jest.mock('@/lib/random', () => ({ randomId: () => 'rid' }))
 
 const p = prisma as any
-const mk = (id: string, mode = 'SHARED', participants: any[] = []) => ({
+const mk = (
+  id: string,
+  mode = 'SHARED',
+  participants: any[] = [],
+  deleteAt: Date | null = null,
+) => ({
   id,
   name: id,
   mode,
   participants,
+  deleteAt,
 })
 
 beforeEach(() => {
@@ -47,7 +53,12 @@ beforeEach(() => {
 describe('resolveTarget', () => {
   it('creates LineChat and personal group on first use, nothing on second', async () => {
     p.lineChat.findUnique.mockResolvedValueOnce(null)
-    p.lineChat.create.mockResolvedValue({ id: 'U1', type: 'user' })
+    p.lineChat.create.mockResolvedValue({
+      id: 'U1',
+      type: 'user',
+      homeGroupId: null,
+      activeTripId: null,
+    })
     p.group.create.mockResolvedValue(
       mk('g1', 'PERSONAL', [{ id: 'p1', name: 'Ann', active: true, extra: 1 }]),
     )
@@ -70,7 +81,7 @@ describe('resolveTarget', () => {
       { id: 'rid', name: 'Ann', lineUserId: 'U1' },
     ])
     expect(p.lineChat.updateMany).toHaveBeenCalledWith({
-      where: { id: 'U1', homeGroupId: undefined },
+      where: { id: 'U1', homeGroupId: null },
       data: { homeGroupId: 'g1' },
     })
     expect(t.group.participants[0]).toEqual({
@@ -104,6 +115,51 @@ describe('resolveTarget', () => {
     expect(
       p.group.create.mock.calls[0][0].data.participants.create[0].name,
     ).toBe('ฉัน')
+  })
+
+  it('fits the owner name to 2-50 chars', async () => {
+    p.lineChat.findUnique.mockResolvedValue({ id: 'U1', homeGroupId: null })
+    p.group.create.mockResolvedValue(mk('g1', 'PERSONAL'))
+    await store.resolveTarget(
+      { chatType: 'user', chatId: 'U1', userId: 'U1' },
+      'A',
+    )
+    expect(
+      p.group.create.mock.calls[0][0].data.participants.create[0].name,
+    ).toBe('A_')
+  })
+
+  it('treats a home group scheduled for deletion as dangling', async () => {
+    p.lineChat.findUnique.mockResolvedValue({
+      id: 'C1',
+      homeGroupId: 'old',
+      activeTripId: null,
+    })
+    p.group.findUnique.mockResolvedValue(mk('old', 'SHARED', [], new Date()))
+    p.group.create.mockResolvedValue(mk('g9'))
+    const t = await store.resolveTarget({ chatType: 'group', chatId: 'C1' })
+    expect(p.lineChat.updateMany).toHaveBeenCalledWith({
+      where: { id: 'C1', homeGroupId: 'old' },
+      data: { homeGroupId: 'g9' },
+    })
+    expect(t.group.id).toBe('g9')
+  })
+
+  it('clears an active trip scheduled for deletion', async () => {
+    p.lineChat.findUnique.mockResolvedValue({
+      id: 'C1',
+      homeGroupId: 'g2',
+      activeTripId: 't1',
+    })
+    p.group.findUnique.mockImplementation(async ({ where }: any) =>
+      where.id === 'g2' ? mk('g2') : mk('t1', 'TRIP', [], new Date()),
+    )
+    const t = await store.resolveTarget({ chatType: 'group', chatId: 'C1' })
+    expect(p.lineChat.updateMany).toHaveBeenCalledWith({
+      where: { id: 'C1', activeTripId: 't1' },
+      data: { activeTripId: null },
+    })
+    expect(t).toMatchObject({ isTrip: false, group: { id: 'g2' } })
   })
 
   it('returns the active trip', async () => {
@@ -196,14 +252,42 @@ describe('ensureParticipant', () => {
     })
     expect(r).toEqual({ id: 'p1', name: 'Bob' })
   })
+
+  it('with activate: false never re-activates an existing participant', async () => {
+    p.participant.upsert.mockResolvedValue({ id: 'p1', name: 'Bob' })
+    await store.ensureParticipant('g', 'U2', 'Bob', { activate: false })
+    expect(p.participant.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ active: true }),
+        update: {},
+      }),
+    )
+  })
+
+  it('fits new participant names to 2-50 chars', async () => {
+    p.participant.upsert.mockResolvedValue({ id: 'p1', name: 'x' })
+    await store.ensureParticipant('g', 'U2', 'A')
+    expect(p.participant.upsert.mock.calls[0][0].create.name).toBe('A_')
+    await store.ensureParticipant('g', 'U3', 'ก'.repeat(60))
+    expect(p.participant.upsert.mock.calls[1][0].create.name).toBe(
+      'ก'.repeat(50),
+    )
+  })
 })
 
 describe('participants and events', () => {
-  it('findParticipantByName', async () => {
-    p.participant.findFirst.mockResolvedValue({ id: 'p1' })
-    expect(await store.findParticipantByName('g', 'Bob')).toEqual({ id: 'p1' })
-    p.participant.findFirst.mockResolvedValue(null)
-    expect(await store.findParticipantByName('g', 'X')).toBeNull()
+  it('findParticipantsByName returns every match', async () => {
+    p.participant.findMany.mockResolvedValue([{ id: 'p1' }, { id: 'p2' }])
+    expect(await store.findParticipantsByName('g', 'Bob')).toEqual([
+      { id: 'p1' },
+      { id: 'p2' },
+    ])
+    expect(p.participant.findMany).toHaveBeenCalledWith({
+      where: { groupId: 'g', name: 'Bob' },
+      select: { id: true },
+    })
+    p.participant.findMany.mockResolvedValue([])
+    expect(await store.findParticipantsByName('g', 'X')).toEqual([])
   })
 
   it('hasEventBeenRecorded checks notes prefix', async () => {
@@ -263,6 +347,25 @@ describe('createEntry', () => {
     await store.createEntry({ ...base, kind: 'EXPENSE', amountMinor: 12000 })
     expect((createExpense as jest.Mock).mock.calls[0][0].amount).toBe(12000)
   })
+  it('validates with the expense form schema before saving', async () => {
+    await expect(
+      store.createEntry({
+        ...base,
+        title: 'x',
+        kind: 'EXPENSE',
+        amountMinor: 1,
+      }),
+    ).rejects.toThrow()
+    await expect(
+      store.createEntry({
+        ...base,
+        splitAmongIds: [],
+        kind: 'EXPENSE',
+        amountMinor: 1,
+      }),
+    ).rejects.toThrow()
+    expect(createExpense).not.toHaveBeenCalled()
+  })
 })
 
 describe('deleteLastOwnEntry', () => {
@@ -278,10 +381,16 @@ describe('deleteLastOwnEntry', () => {
       amount: -50000,
     })
     const r = await store.deleteLastOwnEntry('g', 'p1')
+    // Undo what was typed in LINE: newest LINE-created, non-reimbursement row.
     expect(p.expense.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { groupId: 'g', paidById: 'p1' },
-        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+        where: {
+          groupId: 'g',
+          paidById: 'p1',
+          isReimbursement: false,
+          notes: { startsWith: 'line:' },
+        },
+        orderBy: { createdAt: 'desc' },
       }),
     )
     expect(deleteExpense).toHaveBeenCalledWith('g', 'e1', 'p1')
@@ -342,27 +451,42 @@ describe('trips', () => {
     expect(await store.endTrip('C1')).toBe('none-active')
     expect(p.group.update).not.toHaveBeenCalled()
   })
-  it('endTrip with dangling id clears it', async () => {
+  it('endTrip with dangling id clears it (CAS)', async () => {
     p.lineChat.findUnique.mockResolvedValue({ id: 'C1', activeTripId: 'gone' })
     p.group.findUnique.mockResolvedValue(null)
     expect(await store.endTrip('C1')).toBe('none-active')
-    expect(p.lineChat.update).toHaveBeenCalledWith({
-      where: { id: 'C1' },
+    expect(p.lineChat.updateMany).toHaveBeenCalledWith({
+      where: { id: 'C1', activeTripId: 'gone' },
       data: { activeTripId: null },
     })
+    expect(p.lineChat.update).not.toHaveBeenCalled()
   })
-  it('endTrip closes the trip and clears activeTripId', async () => {
+  it('endTrip treats a trip scheduled for deletion as dangling', async () => {
+    p.lineChat.findUnique.mockResolvedValue({ id: 'C1', activeTripId: 't1' })
+    p.group.findUnique.mockResolvedValue(mk('t1', 'TRIP', [], new Date()))
+    expect(await store.endTrip('C1')).toBe('none-active')
+    expect(p.group.update).not.toHaveBeenCalled()
+  })
+  it('endTrip closes the trip and clears activeTripId (CAS)', async () => {
     p.lineChat.findUnique.mockResolvedValue({ id: 'C1', activeTripId: 't1' })
     p.group.findUnique.mockResolvedValue(mk('t1', 'TRIP'))
     const t = await store.endTrip('C1')
+    expect(p.lineChat.updateMany).toHaveBeenCalledWith({
+      where: { id: 'C1', activeTripId: 't1' },
+      data: { activeTripId: null },
+    })
     expect(p.group.update).toHaveBeenCalledWith({
       where: { id: 't1' },
       data: { status: 'CLOSED' },
     })
-    expect(p.lineChat.update).toHaveBeenCalledWith({
-      where: { id: 'C1' },
-      data: { activeTripId: null },
-    })
+    expect(p.lineChat.update).not.toHaveBeenCalled()
     expect(t).toMatchObject({ id: 't1' })
+  })
+  it('endTrip that loses the race closes nothing', async () => {
+    p.lineChat.findUnique.mockResolvedValue({ id: 'C1', activeTripId: 't1' })
+    p.group.findUnique.mockResolvedValue(mk('t1', 'TRIP'))
+    p.lineChat.updateMany.mockResolvedValue({ count: 0 })
+    expect(await store.endTrip('C1')).toBe('none-active')
+    expect(p.group.update).not.toHaveBeenCalled()
   })
 })

@@ -85,19 +85,22 @@ function makeStore() {
       const home = groups.get(chat.homeGroupId)!
       return { chatId: src.chatId, group: toLike(home), isTrip: false }
     },
-    async ensureParticipant(groupId, lineUserId, name) {
+    async ensureParticipant(groupId, lineUserId, name, opts) {
       const g = groups.get(groupId)!
       let p = g.participants.find((x) => x.lineUserId === lineUserId)
-      if (p) p.active = true
-      else {
+      if (p) {
+        if (opts?.activate ?? true) p.active = true
+      } else {
         p = { id: nextId('p'), name, active: true, lineUserId }
         g.participants.push(p)
       }
       return { id: p.id, name: p.name }
     },
-    async findParticipantByName(groupId, name) {
-      const p = groups.get(groupId)!.participants.find((x) => x.name === name)
-      return p ? { id: p.id } : null
+    async findParticipantsByName(groupId, name) {
+      return groups
+        .get(groupId)!
+        .participants.filter((x) => x.name === name)
+        .map((x) => ({ id: x.id }))
     },
     async hasEventBeenRecorded(groupId, webhookEventId) {
       // Mirrors the Prisma store: notes startsWith `line:${webhookEventId}`.
@@ -265,6 +268,20 @@ describe('handleEvent: 1:1', () => {
     expect(t.lastReply()).toContain('บันทึกในบันทึกส่วนตัว')
   })
 
+  it('PERSONAL entries split [payer] only, ignoring tags and other members', async () => {
+    const t = setup()
+    await t.send(textEvent('ข้าว 60 @แอน', USER))
+    expect(t.lastReply()).not.toContain('ไม่พบ')
+    const g = [...t.groups.values()].find((x) => x.mode === 'PERSONAL')!
+    const me = g.participants[0]
+    expect(t.entries[0].splitAmongIds).toEqual([me.id])
+    // A second active member (e.g. added on the web) is not split with.
+    g.participants.push({ id: 'pX', name: 'X', active: true })
+    await t.send(textEvent('กาแฟ 50', USER))
+    expect(t.entries[1].splitAmongIds).toEqual([me.id])
+    expect(g.participants.map((p) => p.name)).toEqual(['เอ', 'X'])
+  })
+
   it('replies "ไม่เข้าใจ" + help to unknown text', async () => {
     const t = setup()
     await t.send(textEvent('สวัสดี', USER))
@@ -397,6 +414,17 @@ describe('handleEvent: group entries', () => {
     expect(trip.participants).toEqual([
       expect.objectContaining({ lineUserId: 'U2', name: 'บี', active: true }),
     ])
+  })
+
+  it('/ทริป rejects names outside 2–50 chars', async () => {
+    const t = setup()
+    await t.send(textEvent('/ทริป A', groupSrc('U1')))
+    expect(t.lastReply()).toBe('ชื่อทริปต้องยาว 2–50 ตัวอักษร')
+    await t.send(textEvent(`/ทริป ${'ก'.repeat(51)}`, groupSrc('U1')))
+    expect(t.lastReply()).toBe('ชื่อทริปต้องยาว 2–50 ตัวอักษร')
+    expect([...t.groups.values()].some((g) => g.mode === 'TRIP')).toBe(false)
+    await t.send(textEvent(`/ทริป ${'ก'.repeat(50)}`, groupSrc('U1')))
+    expect([...t.groups.values()].some((g) => g.mode === 'TRIP')).toBe(true)
   })
 
   it('/ทริป while one is open mentions /จบทริป', async () => {
@@ -540,6 +568,67 @@ describe('handleEvent: group entries', () => {
     expect(t.entries[0].payerId).toBe(me.id)
     expect(t.entries[0].splitAmongIds).toContain(me.id)
     expect(t.lastReply()).toContain('หาร 2 คน')
+  })
+
+  it('tagging a leaver does not re-activate them nor add them to untagged lines', async () => {
+    const t = setup()
+    const g = await t.seedGroup('G1', [
+      ['U2', 'บี'],
+      ['U3', 'ซี'],
+    ])
+    await t.send(textEvent('/ออก', groupSrc('U3')))
+    const text = '-ข้าว 300 @ซี\n-น้ำ 100'
+    await t.send(
+      textEvent(text, groupSrc('U1'), {
+        mentionees: [
+          { type: 'user', index: text.indexOf('@ซี'), length: 3, userId: 'U3' },
+        ],
+      }),
+    )
+    const id = (lu: string) =>
+      g.participants.find((p) => p.lineUserId === lu)!.id
+    expect(g.participants.find((p) => p.lineUserId === 'U3')!.active).toBe(
+      false,
+    )
+    expect(t.entries[0].splitAmongIds).toEqual([id('U3')])
+    expect(t.entries[1].splitAmongIds.sort()).toEqual(
+      [id('U1'), id('U2')].sort(),
+    )
+    await t.send(textEvent('-ขนม 90', groupSrc('U1')))
+    expect(t.entries[2].splitAmongIds).not.toContain(id('U3'))
+  })
+
+  it('a newly tagged member is only in the split of the tagging line', async () => {
+    const t = setup({ U9: 'บอส' })
+    const g = await t.seedGroup('G1', [['U2', 'บี']])
+    const text = '-ข้าว 300 @บอส\n-น้ำ 100'
+    await t.send(
+      textEvent(text, groupSrc('U1'), {
+        mentionees: [
+          {
+            type: 'user',
+            index: text.indexOf('@บอส'),
+            length: 4,
+            userId: 'U9',
+          },
+        ],
+      }),
+    )
+    const boss = g.participants.find((p) => p.lineUserId === 'U9')!
+    expect(t.entries[0].splitAmongIds).toEqual([boss.id])
+    expect(t.entries[1].splitAmongIds).not.toContain(boss.id)
+    expect(t.entries[1].splitAmongIds).toHaveLength(2)
+  })
+
+  it('an ambiguous @name saves nothing and asks for a LINE tag', async () => {
+    const t = setup()
+    await t.seedGroup('G1', [
+      ['U2', 'บี'],
+      ['U3', 'บี'],
+    ])
+    await t.send(textEvent('-ข้าว 100 @บี', groupSrc('U1')))
+    expect(t.lastReply()).toBe('ชื่อ @บี ซ้ำ กรุณาแท็กผ่าน LINE')
+    expect(t.entries).toHaveLength(0)
   })
 
   it('a LINE mention of the sender (by userId) is a normal tag', async () => {

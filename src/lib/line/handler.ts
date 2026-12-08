@@ -8,6 +8,7 @@ import {
   helpText,
   personalSummaryText,
   recentText,
+  where,
 } from './format'
 import { Command, ParsedEntry, parseMessage } from './parse'
 import type { LineStore, Source, Target } from './store'
@@ -79,12 +80,6 @@ async function resolveTarget(ctx: Ctx): Promise<Target> {
   return ctx.deps.store.resolveTarget(ctx.src, ownerName)
 }
 
-function whereLabel(group: GroupLike): string {
-  if (group.mode === 'TRIP') return `ทริป${group.name}`
-  if (group.mode === 'PERSONAL') return 'บันทึกส่วนตัว'
-  return `กลุ่ม ${group.name}`
-}
-
 export async function handleEvent(
   event: webhook.Event,
   deps: HandlerDeps,
@@ -154,9 +149,13 @@ async function handleEntries(
   // Resolved once: the same group is written to, split over and named.
   const target = await resolveTarget(ctx)
   const groupId = target.group.id
+  // PERSONAL: every entry is the owner's alone; tags are ignored.
+  const personal = target.group.mode === 'PERSONAL'
 
   // Resolve every tag before writing anything: one unknown name saves nothing.
-  const names = [...new Set(entries.flatMap((e) => e.mentionNames))]
+  const names = personal
+    ? []
+    : [...new Set(entries.flatMap((e) => e.mentionNames))]
   const mentionees = (message.mention?.mentionees ?? []).flatMap((m) =>
     m.type === 'user' && !m.isSelf && m.userId
       ? [
@@ -170,18 +169,25 @@ async function handleEntries(
   const byLineUser = new Map<string, string>() // name → LINE userId
   const byParticipant = new Map<string, string>() // name → participant id
   const missing: string[] = []
+  const ambiguous: string[] = []
   for (const name of names) {
     const m = mentionees.find((x) => x.name === name)
     if (m) {
       byLineUser.set(name, m.userId)
       continue
     }
-    const p = await store.findParticipantByName(groupId, name)
-    if (p) byParticipant.set(name, p.id)
-    else missing.push(name)
+    const found = await store.findParticipantsByName(groupId, name)
+    if (found.length === 1) byParticipant.set(name, found[0].id)
+    else if (found.length === 0) missing.push(name)
+    else ambiguous.push(name)
   }
+  const at = (list: string[]) => list.map((n) => `@${n}`).join(' ')
   if (missing.length > 0) {
-    await ctx.reply(`ไม่พบ ${missing.map((n) => `@${n}`).join(' ')}`)
+    await ctx.reply(`ไม่พบ ${at(missing)}`)
+    return
+  }
+  if (ambiguous.length > 0) {
+    await ctx.reply(`ชื่อ ${at(ambiguous)} ซ้ำ กรุณาแท็กผ่าน LINE`)
     return
   }
 
@@ -190,22 +196,24 @@ async function handleEntries(
     userId,
     await ctx.senderName(),
   )
-  // ensureParticipant (re)activates: these join the target's active set.
-  const ensuredIds = [payer.id]
+  // Tagged people are created if missing but never (re)activated: they are
+  // only in the split of the line that tags them.
   for (const [name, lineUserId] of byLineUser) {
     const displayName = await ctx.deps.client.getDisplayName({
       chatType: src.chatType,
       chatId: src.chatId,
       userId: lineUserId,
     })
-    const p = await store.ensureParticipant(groupId, lineUserId, displayName)
+    const p = await store.ensureParticipant(groupId, lineUserId, displayName, {
+      activate: false,
+    })
     byParticipant.set(name, p.id)
-    ensuredIds.push(p.id)
   }
+  // The sender (re)activated above joins the target's active set.
   const activeIds = [
     ...new Set([
       ...target.group.participants.filter((p) => p.active).map((p) => p.id),
-      ...ensuredIds,
+      payer.id,
     ]),
   ]
   const saved: {
@@ -216,7 +224,9 @@ async function handleEntries(
   }[] = []
   for (const [i, e] of entries.entries()) {
     let split: string[]
-    if (e.mentionNames.length > 0 || e.mentionSelf) {
+    if (personal) {
+      split = [payer.id]
+    } else if (e.mentionNames.length > 0 || e.mentionSelf) {
       const ids = e.mentionNames.map((n) => byParticipant.get(n)!)
       if (e.mentionSelf) ids.push(payer.id)
       split = [...new Set(ids)]
@@ -327,6 +337,11 @@ async function handleCommand(ctx: Ctx, command: Command): Promise<void> {
 
   switch (command.type) {
     case 'tripStart': {
+      const nameLength = command.name.length
+      if (nameLength < 2 || nameLength > 50) {
+        await ctx.reply('ชื่อทริปต้องยาว 2–50 ตัวอักษร')
+        return
+      }
       const target = await resolveTarget(ctx) // ensures the LineChat row
       const trip = await store.startTrip(target.chatId, command.name)
       if (trip === 'already-active') {
@@ -372,7 +387,7 @@ async function handleCommand(ctx: Ctx, command: Command): Promise<void> {
         src.userId,
         await ctx.senderName(),
       )
-      await ctx.reply(`✅ ${p.name} เข้าร่วม${whereLabel(target.group)}แล้ว`)
+      await ctx.reply(`✅ ${p.name} เข้าร่วม${where(target.group)}แล้ว`)
       return
     }
 
@@ -389,7 +404,7 @@ async function handleCommand(ctx: Ctx, command: Command): Promise<void> {
       )
       await ctx.reply(
         ok
-          ? `👋 ออกจาก${whereLabel(target.group)}แล้ว (ประวัติยังอยู่ แต่จะไม่ถูกหารรายการใหม่)`
+          ? `👋 ออกจาก${where(target.group)}แล้ว (ประวัติยังอยู่ แต่จะไม่ถูกหารรายการใหม่)`
           : 'คุณยังไม่ได้เข้าร่วม',
       )
       return

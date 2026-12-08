@@ -1,4 +1,4 @@
-import { guessCategoryId, categoryLabelTh } from './categories'
+import { categoryLabelTh, guessCategoryId } from './categories'
 
 export type ChatType = 'user' | 'group' | 'room'
 export type EntryKind = 'EXPENSE' | 'INCOME'
@@ -65,6 +65,8 @@ function parseLine(body: string, kind: EntryKind): ParsedEntry | null {
   const title = m[1].trim()
   const amountMinor = parseAmount(m[2])
   if (!title || amountMinor === null) return null
+  // Same bounds as the web form's title (2-200 chars).
+  if (title.length < 2 || title.length > 200) return null
   // Reject emoticon-like titles (e.g. "_-"), doubled/mixed signs and mentions
   // written before the amount.
   if (!/[\p{L}\p{N}]/u.test(title)) return null

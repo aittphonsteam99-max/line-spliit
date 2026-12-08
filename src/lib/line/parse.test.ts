@@ -68,9 +68,11 @@ describe('parseMessage', () => {
     })
   })
   it('mention names may contain spaces', () => {
-    expect(parseMessage('-ข้าว 600 บาท @Som Chai @ฉัน', 'group')).toMatchObject({
-      entries: [entry('EXPENSE', 'ข้าว', 60000, ['Som Chai'], true)],
-    })
+    expect(parseMessage('-ข้าว 600 บาท @Som Chai @ฉัน', 'group')).toMatchObject(
+      {
+        entries: [entry('EXPENSE', 'ข้าว', 60000, ['Som Chai'], true)],
+      },
+    )
   })
   it('collects invalid signed lines and skips chatter in groups', () => {
     expect(parseMessage('-ข้าว 60\nคุยเล่น\n-อะไร', 'group')).toEqual({
@@ -92,6 +94,26 @@ describe('parseMessage', () => {
       invalidLines: ['-ข้าว 60 อร่อย'],
     })
   })
+  it('rejects titles shorter than 2 or longer than 200 chars', () => {
+    expect(parseMessage('-A 50', 'group')).toEqual({
+      type: 'entries',
+      entries: [],
+      invalidLines: ['-A 50'],
+    })
+    const long = 'ก'.repeat(201)
+    expect(parseMessage(`-${long} 50`, 'group')).toEqual({
+      type: 'entries',
+      entries: [],
+      invalidLines: [`-${long} 50`],
+    })
+    expect(parseMessage(`-${'ก'.repeat(200)} 50`, 'group')).toMatchObject({
+      entries: [entry('EXPENSE', 'ก'.repeat(200), 5000)],
+    })
+    expect(parseMessage('-ชา 50', 'group')).toMatchObject({
+      entries: [entry('EXPENSE', 'ชา', 5000)],
+    })
+  })
+
   it('1:1 unknown text', () => {
     expect(parseMessage('สวัสดี', 'user')).toEqual({ type: 'unknown' })
   })
