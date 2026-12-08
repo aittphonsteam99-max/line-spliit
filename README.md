@@ -1,4 +1,4 @@
-> Fork of [Spliit](https://github.com/spliit-app/spliit) (MIT) with a LINE bot — see docs/line-setup.th.md.
+> Fork of [Spliit](https://github.com/spliit-app/spliit) (MIT) with a LINE bot — see [docs/line-setup.th.md](docs/line-setup.th.md) (Thai setup guide).
 
 [<img alt="Spliit" height="60" src="https://github.com/spliit-app/spliit/blob/main/public/logo-with-text.png?raw=true" />](https://spliit.app)
 
