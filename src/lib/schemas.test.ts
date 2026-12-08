@@ -60,3 +60,10 @@ describe('expenseFormSchema, split by amount', () => {
     ])
   })
 })
+
+describe('expenseFormSchema, kind', () => {
+  it('defaults the kind to EXPENSE', () => {
+    const result = expenseFormSchema.safeParse(byAmountExpense('10', ['10']))
+    expect(result.success && result.data.kind).toBe('EXPENSE')
+  })
+})

@@ -1,4 +1,4 @@
-import { getGroupExpenses, updateExpense } from './api'
+import { createExpense, getGroupExpenses, updateExpense } from './api'
 import { prisma } from './prisma'
 import { ExpenseFormValues } from './schemas'
 
@@ -6,7 +6,12 @@ jest.mock('./prisma', () => ({
   prisma: {
     $transaction: jest.fn(),
     activity: { create: jest.fn() },
-    expense: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+    expense: {
+      create: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
     group: { findUnique: jest.fn() },
     recurringExpenseLink: { findMany: jest.fn() },
   },
@@ -314,5 +319,36 @@ describe('updateExpense', () => {
       nextExpenseDate: new Date(Date.UTC(2025, 0, 22)),
       anchorDay: null,
     })
+  })
+})
+
+describe('createExpense', () => {
+  it('stores the entry kind and the negative amount of an income', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue({
+      id: 'group-1',
+      participants: [{ id: 'participant-1', name: 'A' }],
+    } as never)
+    jest.mocked(prisma.expense.create).mockResolvedValue({} as never)
+
+    await createExpense(
+      {
+        expenseDate: new Date(Date.UTC(2025, 0, 15)),
+        title: 'Salary',
+        category: 0,
+        amount: -500,
+        paidBy: 'participant-1',
+        paidFor: [{ participant: 'participant-1', shares: 1 }],
+        splitMode: 'EVENLY',
+        isReimbursement: false,
+        kind: 'INCOME',
+        documents: [],
+        recurrenceRule: 'NONE',
+      } as unknown as ExpenseFormValues,
+      'group-1',
+    )
+
+    const { data } = jest.mocked(prisma.expense.create).mock.calls[0][0]
+    expect(data.kind).toBe('INCOME')
+    expect(data.amount).toBe(-500)
   })
 })

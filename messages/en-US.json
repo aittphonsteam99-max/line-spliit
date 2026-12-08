@@ -248,6 +248,11 @@
       "splitModeDescription": "Select how to split the expense.",
       "attachDescription": "See and attach receipts to the expense."
     },
+    "kindField": {
+      "label": "Entry type",
+      "expense": "Expense",
+      "income": "Income"
+    },
     "amountField": {
       "label": "Amount"
     },

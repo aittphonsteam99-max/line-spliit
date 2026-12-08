@@ -27,6 +27,8 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -213,18 +215,22 @@ export function ExpenseForm({
   }
   const defaultSplittingOptions = getDefaultSplittingOptions(group)
   const groupCurrency = getCurrencyFromGroup(group)
+  // Income entries are stored with a negative amount (and negative by-amount
+  // shares), but the form always shows and edits the positive value.
+  const unsign = (value: number) =>
+    expense?.kind === 'INCOME' ? Math.abs(value) : value
   const form = useForm<ExpenseFormInput, any, ExpenseFormValues>({
     resolver: zodResolver(expenseFormSchema),
     defaultValues: expense
       ? {
           title: expense.title,
           expenseDate: expense.expenseDate ?? getTodayForDateInput(),
-          amount: amountAsDecimal(expense.amount, groupCurrency),
+          amount: amountAsDecimal(unsign(expense.amount), groupCurrency),
           originalCurrency: expense.originalCurrency ?? group.currencyCode,
           originalAmount:
             expense.originalAmount != null
               ? formatAmountAsDecimal(
-                  expense.originalAmount,
+                  unsign(expense.originalAmount),
                   getCurrency(
                     expense.originalCurrency ?? group.currencyCode,
                     locale,
@@ -239,12 +245,13 @@ export function ExpenseForm({
             participant: participantId,
             shares:
               expense.splitMode === 'BY_AMOUNT'
-                ? amountAsDecimal(shares, groupCurrency)
+                ? amountAsDecimal(unsign(shares), groupCurrency)
                 : (shares / 100).toString(), // Convert to string to ensure consistent handling
           })),
           splitMode: expense.splitMode,
           saveDefaultSplittingOptions: false,
           isReimbursement: expense.isReimbursement,
+          kind: expense.kind,
           documents: expense.documents,
           notes: expense.notes ?? '',
           recurrenceRule: expense.recurrenceRule ?? undefined,
@@ -273,6 +280,7 @@ export function ExpenseForm({
                 : undefined,
             ],
             isReimbursement: true,
+            kind: 'EXPENSE',
             splitMode: defaultSplittingOptions.splitMode,
             saveDefaultSplittingOptions: false,
             documents: [],
@@ -295,6 +303,7 @@ export function ExpenseForm({
             paidFor: defaultSplittingOptions.paidFor,
             paidBy: getSelectedPayer(),
             isReimbursement: false,
+            kind: 'EXPENSE',
             splitMode: defaultSplittingOptions.splitMode,
             saveDefaultSplittingOptions: false,
             documents: searchParams.get('imageUrl')
@@ -346,10 +355,28 @@ export function ExpenseForm({
       // still be saved with a rate but no amount to apply it to.
       delete values.conversionRate
     }
+    if (values.kind === 'INCOME') {
+      // Income is stored negative; the form kept the positive value.
+      values.amount = -Math.abs(values.amount)
+      if (values.originalAmount !== undefined)
+        values.originalAmount = -Math.abs(values.originalAmount)
+      if (values.splitMode === 'BY_AMOUNT')
+        values.paidFor = values.paidFor.map(({ participant, shares }) => ({
+          participant,
+          shares: -Math.abs(Number(shares)),
+        }))
+    }
     return onSubmit(values, activeUserId ?? undefined)
   }
 
-  const [isIncome, setIsIncome] = useState(Number(form.getValues().amount) < 0)
+  const [isIncome, setIsIncome] = useState(
+    form.getValues().kind === 'INCOME' || Number(form.getValues().amount) < 0,
+  )
+  const changeKind = (income: boolean) => {
+    setIsIncome(income)
+    form.setValue('kind', income ? 'INCOME' : 'EXPENSE')
+    if (income) form.setValue('isReimbursement', false)
+  }
   // How the user last touched each participant's share. An 'edited' amount is
   // kept as typed; every other participant takes an equal part of what is
   // left. A 'cleared' participant (the input was emptied) is one of those, but
@@ -490,9 +517,7 @@ export function ExpenseForm({
       )
       if (converted !== null) {
         const v = enforceCurrencyPattern(converted, groupCurrency)
-        const income = Number(v) < 0
-        setIsIncome(income)
-        if (income) form.setValue('isReimbursement', false)
+        if (Number(v) < 0) changeKind(true)
         form.setValue('amount', Number(v))
       }
     }
@@ -635,6 +660,21 @@ export function ExpenseForm({
             </CardTitle>
           </CardHeader>
           <CardContent className="grid sm:grid-cols-2 gap-6">
+            <RadioGroup
+              className="flex gap-4 sm:col-span-2"
+              value={isIncome ? 'INCOME' : 'EXPENSE'}
+              onValueChange={(value) => changeKind(value === 'INCOME')}
+              aria-label={t('kindField.label')}
+            >
+              <div className="flex items-center gap-2">
+                <RadioGroupItem value="EXPENSE" id="kind-expense" />
+                <Label htmlFor="kind-expense">{t('kindField.expense')}</Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <RadioGroupItem value="INCOME" id="kind-income" />
+                <Label htmlFor="kind-income">{t('kindField.income')}</Label>
+              </div>
+            </RadioGroup>
             <FormField
               control={form.control}
               name="title"
@@ -911,9 +951,7 @@ export function ExpenseForm({
                             event.target.value,
                             groupCurrency,
                           )
-                          const income = Number(v) < 0
-                          setIsIncome(income)
-                          if (income) form.setValue('isReimbursement', false)
+                          if (Number(v) < 0) changeKind(true)
                           onChange(v)
                         }}
                         onFocus={(e) => {

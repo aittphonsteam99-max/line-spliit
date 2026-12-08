@@ -97,6 +97,7 @@ export async function createExpense(
         },
       },
       isReimbursement: expenseFormValues.isReimbursement,
+      kind: expenseFormValues.kind,
       documents: {
         createMany: {
           data: expenseFormValues.documents.map((doc) => ({
@@ -333,6 +334,7 @@ export async function updateExpense(
         delete: isDeleteRecurrenceExpenseLink,
       },
       isReimbursement: expenseFormValues.isReimbursement,
+      kind: expenseFormValues.kind,
       documents: {
         connectOrCreate: expenseFormValues.documents.map((doc) => ({
           create: doc,
@@ -421,6 +423,7 @@ export async function getGroupExpenses(
       expenseDate: true,
       id: true,
       isReimbursement: true,
+      kind: true,
       originalAmount: true,
       originalCurrency: true,
       paidBy: { select: { id: true, name: true } },

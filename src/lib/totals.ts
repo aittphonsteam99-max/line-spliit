@@ -22,12 +22,30 @@ export function filterExpensesByDateRange<T extends { expenseDate: Date }>(
   })
 }
 
+/**
+ * Income entries (`kind: 'INCOME'`, stored with a negative amount) and
+ * reimbursements are not spending.
+ */
+const isIncome = (expense: { kind?: string }) => expense.kind === 'INCOME'
+const isNotSpending = (expense: { isReimbursement: boolean; kind?: string }) =>
+  expense.isReimbursement || isIncome(expense)
+
 export function getTotalGroupSpending(
   expenses: NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>,
 ): number {
   return expenses.reduce(
     (total, expense) =>
-      expense.isReimbursement ? total : total + expense.amount,
+      isNotSpending(expense) ? total : total + expense.amount,
+    0,
+  )
+}
+
+/** Sum of the income entries as a positive number (they are stored negative). */
+export function getTotalGroupIncome(
+  expenses: NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>,
+): number {
+  return expenses.reduce(
+    (total, expense) => (isIncome(expense) ? total - expense.amount : total),
     0,
   )
 }
@@ -38,7 +56,7 @@ export function getTotalActiveUserPaidFor(
 ): number {
   return expenses.reduce(
     (total, expense) =>
-      expense.paidBy.id === activeUserId && !expense.isReimbursement
+      expense.paidBy.id === activeUserId && !isNotSpending(expense)
         ? total + expense.amount
         : total,
     0,
@@ -50,7 +68,7 @@ type Expense = NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>[number]
 type SplittableExpense = Pick<
   Expense,
   'amount' | 'paidFor' | 'splitMode' | 'isReimbursement'
-> & { id?: string | null }
+> & { id?: string | null; kind?: string }
 
 /**
  * Maps an expense into the shape {@link getExpenseShares} takes. The id decides
@@ -81,7 +99,7 @@ export function calculateShare(
   participantId: string | null,
   expense: SplittableExpense,
 ): number {
-  if (expense.isReimbursement) return 0
+  if (isNotSpending(expense)) return 0
 
   return getParticipantShare(participantId, toShareInput(expense))
 }
@@ -116,7 +134,7 @@ export function getSpendingByCategory(
   const byCategory = new Map<number, CategorySpending>()
 
   for (const expense of expenses) {
-    if (expense.isReimbursement) continue
+    if (isNotSpending(expense)) continue
 
     const category = expense.category
     const categoryId = category?.id ?? 0
@@ -149,13 +167,14 @@ export function getExpensesByCategory<
   T extends {
     category: { id: number } | null
     isReimbursement: boolean
+    kind?: string
     expenseDate: Date
   },
 >(expenses: T[], categoryId: number): T[] {
   return expenses
     .filter(
       (expense) =>
-        !expense.isReimbursement && (expense.category?.id ?? 0) === categoryId,
+        !isNotSpending(expense) && (expense.category?.id ?? 0) === categoryId,
     )
     .sort((a, b) => b.expenseDate.getTime() - a.expenseDate.getTime())
 }
@@ -168,12 +187,12 @@ export function getExpensesByCategory<
  * and sorts newest first.
  */
 export function getExpensesByMonth<
-  T extends { isReimbursement: boolean; expenseDate: Date },
+  T extends { isReimbursement: boolean; kind?: string; expenseDate: Date },
 >(expenses: T[], month: string): T[] {
   return expenses
     .filter(
       (expense) =>
-        !expense.isReimbursement &&
+        !isNotSpending(expense) &&
         expense.expenseDate.toISOString().slice(0, 7) === month,
     )
     .sort((a, b) => b.expenseDate.getTime() - a.expenseDate.getTime())
@@ -205,7 +224,7 @@ export function getSpendingByParticipant(
   }
 
   for (const expense of expenses) {
-    if (expense.isReimbursement) continue
+    if (isNotSpending(expense)) continue
 
     const payer = totals.get(expense.paidBy.id)
     if (payer) {
@@ -252,7 +271,7 @@ export function getSpendingOverTime(
 ): MonthlySpending[] {
   const totals = new Map<string, number>()
   for (const expense of expenses) {
-    if (expense.isReimbursement) continue
+    if (isNotSpending(expense)) continue
     const month = expense.expenseDate.toISOString().slice(0, 7)
     totals.set(month, (totals.get(month) ?? 0) + expense.amount)
   }
@@ -295,7 +314,7 @@ export type SpendingSummary = {
 export function getSpendingSummary(
   expenses: NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>,
 ): SpendingSummary {
-  const relevant = expenses.filter((expense) => !expense.isReimbursement)
+  const relevant = expenses.filter((expense) => !isNotSpending(expense))
   const expenseCount = relevant.length
   const totalSpending = relevant.reduce(
     (total, expense) => total + expense.amount,
@@ -369,12 +388,12 @@ export function getRecurringSpending(
     amount: number
     recurrenceRule: RecurrenceRule | null
     isReimbursement: boolean
+    kind?: string
   }[],
 ): RecurringSpending {
   const byPeriod = RECURRENCE_PERIODS.map((period) => {
     const matching = expenses.filter(
-      (expense) =>
-        !expense.isReimbursement && expense.recurrenceRule === period,
+      (expense) => !isNotSpending(expense) && expense.recurrenceRule === period,
     )
     return {
       period,

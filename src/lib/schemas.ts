@@ -137,6 +137,7 @@ export const expenseFormSchema = z
     splitMode: z.enum(SplitMode).default('EVENLY'),
     saveDefaultSplittingOptions: z.boolean(),
     isReimbursement: z.boolean(),
+    kind: z.enum(['EXPENSE', 'INCOME']).default('EXPENSE'),
     documents: z
       .array(
         z.object({

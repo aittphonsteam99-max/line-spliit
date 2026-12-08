@@ -10,6 +10,7 @@ import {
   getSpendingOverTime,
   getSpendingSummary,
   getTotalActiveUserShare,
+  getTotalGroupIncome,
   getTotalGroupSpending,
 } from './totals'
 
@@ -30,6 +31,7 @@ function makeExpense(partial: Partial<Expense>): Expense {
     amount: 0,
     category: null,
     isReimbursement: false,
+    kind: 'EXPENSE',
     splitMode: 'EVENLY',
     expenseDate: new Date('2024-01-01T00:00:00Z'),
     paidBy: { id: 'alice', name: 'Alice' },
@@ -521,5 +523,26 @@ describe('getSpendingByParticipant shares', () => {
     expect(result.reduce((sum, { share }) => sum + share, 0)).toBe(
       getTotalGroupSpending(expenses),
     )
+  })
+})
+
+describe('income entries', () => {
+  const expenses = [
+    makeExpense({ amount: 1000, kind: 'EXPENSE' }),
+    makeExpense({ amount: -400, kind: 'INCOME' }),
+  ]
+
+  it('excludes income from total spending', () => {
+    expect(getTotalGroupSpending(expenses)).toBe(1000)
+  })
+
+  it('sums income as a positive number', () => {
+    expect(getTotalGroupIncome(expenses)).toBe(400)
+  })
+
+  it('excludes income from the category, month and summary stats', () => {
+    expect(getSpendingByCategory(expenses)[0].total).toBe(1000)
+    expect(getSpendingOverTime(expenses)[0].total).toBe(1000)
+    expect(getSpendingSummary(expenses).totalSpending).toBe(1000)
   })
 })
