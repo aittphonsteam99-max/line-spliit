@@ -41,7 +41,7 @@ const LABELS_TH: string[] = [
   'เพลง', // 5 Music
   'กีฬา', // 6 Sports
   'อาหารและเครื่องดื่ม', // 7 Food and Drink
-  'กินนอกบ้าน', // 8 Dining Out
+  'กินข้าวนอกบ้าน', // 8 Dining Out
   'ของชำ', // 9 Groceries
   'เหล้าเบียร์', // 10 Liquor
   'บ้าน', // 11 Home

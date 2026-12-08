@@ -33,10 +33,10 @@ export function bangkokToday(now: Date): Date {
 }
 
 export function groupLink(baseUrl: string, groupId: string): string {
-  return `${baseUrl}/groups/${groupId}`
+  return `${baseUrl.replace(/\/+$/, '')}/groups/${groupId}`
 }
 
-function where(group: GroupLike): string {
+export function where(group: GroupLike): string {
   if (group.mode === 'TRIP') return `ทริป${group.name}`
   if (group.mode === 'PERSONAL') return 'บันทึกส่วนตัว'
   return `กลุ่ม ${group.name}`
@@ -92,9 +92,12 @@ function monthLabel(month: string): string {
   return `${THAI_MONTHS[m - 1]} ${y + 543}`
 }
 
+// Reimbursements move money between people; they are not spending.
+const notReimbursement = (e: Expense) => !e.isReimbursement
+
 function sumExpense(rows: Expense[]): number {
   return rows
-    .filter((e) => e.kind === 'EXPENSE')
+    .filter((e) => e.kind === 'EXPENSE' && notReimbursement(e))
     .reduce((s, e) => s + e.amount, 0)
 }
 
@@ -127,7 +130,7 @@ export function personalSummaryText(
 
   const byCategory = new Map<number, number>()
   for (const e of inMonth) {
-    if (e.kind !== 'EXPENSE') continue
+    if (e.kind !== 'EXPENSE' || e.isReimbursement) continue
     const id = e.category?.id ?? 0
     byCategory.set(id, (byCategory.get(id) ?? 0) + e.amount)
   }
@@ -147,7 +150,9 @@ export function groupSummaryText(
   expenses: Expense[],
   link: string,
 ): string {
-  const total = expenses.reduce((s, e) => s + e.amount, 0)
+  // Spending (net of INCOME) excludes reimbursements; balances use all rows.
+  const spending = expenses.filter(notReimbursement)
+  const total = spending.reduce((s, e) => s + e.amount, 0)
   const names = new Map(group.participants.map((p) => [p.id, p.name]))
   const nameOf = (id: string) => names.get(id) ?? id
   const balances = getBalances(expenses)
@@ -156,7 +161,9 @@ export function groupSummaryText(
     `📊 ${group.mode === 'TRIP' ? 'ทริป' : ''}${group.name}`,
     `รวม ${formatBaht(total)}`,
   ]
-  const paid = Object.entries(balances).filter(([, b]) => b.paid !== 0)
+  const paid = Object.entries(getBalances(spending)).filter(
+    ([, b]) => b.paid !== 0,
+  )
   if (paid.length > 0) {
     lines.push('', 'ใครจ่ายไปเท่าไหร่')
     for (const [id, b] of paid)

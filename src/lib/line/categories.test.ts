@@ -20,7 +20,7 @@ describe('guessCategoryId', () => {
 
 describe('categoryLabelTh', () => {
   it('labels Dining Out', () => {
-    expect(categoryLabelTh(8)).toBe('กินนอกบ้าน')
+    expect(categoryLabelTh(8)).toBe('กินข้าวนอกบ้าน')
   })
   it('has a label for every seeded id 0-43', () => {
     for (let i = 0; i <= 43; i++) {
