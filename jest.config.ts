@@ -25,6 +25,13 @@ const config: Config = {
 // second, so nothing is scoped to date-handling tests.
 const jestConfig = async (): Promise<Config> => {
   const project = await createJestConfig(config)()
+  // @formatjs/* (used by the locale matcher) ships ESM only: let SWC compile it.
+  project.transformIgnorePatterns = (project.transformIgnorePatterns ?? []).map(
+    (pattern) =>
+      pattern.startsWith('/node_modules/')
+        ? '/node_modules/(?!(@formatjs)/)'
+        : pattern,
+  )
   return {
     coverageProvider: 'v8',
     projects: [
