@@ -97,6 +97,7 @@ export async function createExpense(
         },
       },
       isReimbursement: expenseFormValues.isReimbursement,
+      kind: expenseFormValues.kind,
       documents: {
         createMany: {
           data: expenseFormValues.documents.map((doc) => ({
@@ -333,6 +334,7 @@ export async function updateExpense(
         delete: isDeleteRecurrenceExpenseLink,
       },
       isReimbursement: expenseFormValues.isReimbursement,
+      kind: expenseFormValues.kind,
       documents: {
         connectOrCreate: expenseFormValues.documents.map((doc) => ({
           create: doc,
@@ -361,6 +363,22 @@ export async function updateGroup(
 ) {
   const existingGroup = await getGroup(groupId)
   if (!existingGroup) throw new Error('Invalid group ID')
+
+  // LINE-linked groups: participants with expenses (paidBy or paidFor) must
+  // not be removed (it would cascade-delete their history); unused ones may.
+  if (existingGroup.lineChatId) {
+    const removed = existingGroup.participants.filter(
+      (p) => !groupFormValues.participants.some((p2) => p2.id === p.id),
+    )
+    if (removed.length > 0) {
+      const withExpenses = await getGroupExpensesParticipants(groupId)
+      if (removed.some((p) => withExpenses.includes(p.id))) {
+        throw new Error(
+          'Cannot remove participants with expenses from a LINE-linked group',
+        )
+      }
+    }
+  }
 
   await logActivity(groupId, ActivityType.UPDATE_GROUP, { participantId })
 
@@ -421,6 +439,7 @@ export async function getGroupExpenses(
       expenseDate: true,
       id: true,
       isReimbursement: true,
+      kind: true,
       originalAmount: true,
       originalCurrency: true,
       paidBy: { select: { id: true, name: true } },
@@ -475,6 +494,7 @@ export async function getActiveRecurringExpenses(groupId: string) {
       category: true,
       recurrenceRule: true,
       isReimbursement: true,
+      kind: true,
     },
     where: {
       groupId,

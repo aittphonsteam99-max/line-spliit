@@ -24,6 +24,10 @@ model Group {
   activities   Activity[]
   createdAt    DateTime      @default(now())
   deleteAt     DateTime?
+  mode         GroupMode     @default(SHARED)
+  status       GroupStatus   @default(ACTIVE)
+  lineChat     LineChat?     @relation(fields: [lineChatId], references: [id])
+  lineChatId   String?
 }
 
 model Participant {
@@ -33,6 +37,10 @@ model Participant {
   groupId         String
   expensesPaidBy  Expense[]
   expensesPaidFor ExpensePaidFor[]
+  lineUserId      String?
+  active          Boolean          @default(true)
+
+  @@unique([groupId, lineUserId])
 }
 
 model Category {
@@ -62,6 +70,7 @@ model Expense {
   createdAt        DateTime          @default(now())
   documents        ExpenseDocument[]
   notes            String?
+  kind             EntryKind         @default(EXPENSE)
 
   recurrenceRule         RecurrenceRule?       @default(NONE)
   recurringExpenseLink   RecurringExpenseLink?
@@ -140,4 +149,30 @@ enum ActivityType {
   DELETE_EXPENSE
   SCHEDULE_GROUP_DELETION
   RESTORE_GROUP
+}
+
+enum EntryKind {
+  EXPENSE
+  INCOME
+}
+
+enum GroupMode {
+  PERSONAL
+  SHARED
+  TRIP
+}
+
+enum GroupStatus {
+  ACTIVE
+  CLOSED
+}
+
+/// 1 row per LINE chat source (userId / groupId / roomId)
+model LineChat {
+  id           String   @id
+  type         String
+  homeGroupId  String?  @unique
+  activeTripId String?  @unique
+  groups       Group[]
+  createdAt    DateTime @default(now())
 }

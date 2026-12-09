@@ -25,6 +25,7 @@ export const localeLabels = {
   'tr-TR': 'Türkçe',
   'ru-RU': 'Русский',
   'uk-UA': 'Українська',
+  'th-TH': 'ไทย',
   he: 'עברית',
   ar: 'العربية',
   ko: '한국어',

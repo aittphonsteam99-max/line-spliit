@@ -127,6 +127,16 @@ export const supportedCurrencyCodes = [
 ] as const
 export type supportedCurrencyCodeType = (typeof supportedCurrencyCodes)[number]
 
+// Locales without their own entry in currency-data.json (e.g. th-TH) fall
+// back to the English currency names.
+function currencyListFor(locale: Locale): (typeof currencyList)['en-US'] {
+  return (
+    (currencyList as Partial<Record<Locale, (typeof currencyList)['en-US']>>)[
+      locale
+    ] ?? currencyList['en-US']
+  )
+}
+
 export function defaultCurrencyList(
   locale: Locale = 'en-US',
   customChoice: string | null = null,
@@ -144,7 +154,7 @@ export function defaultCurrencyList(
         },
       ]
     : []
-  const allCurrencies = currencyList[locale]
+  const allCurrencies = currencyListFor(locale)
   return currencies.concat(Object.values(allCurrencies))
 }
 
@@ -163,7 +173,7 @@ export function getCurrency(
     decimal_digits: 2,
   }
   if (!currencyCode || currencyCode === '') return defaultCurrency
-  const currencyListInLocale = currencyList[locale] ?? currencyList['en-US']
+  const currencyListInLocale = currencyListFor(locale)
   return (
     currencyListInLocale[currencyCode as supportedCurrencyCodeType] ??
     defaultCurrency

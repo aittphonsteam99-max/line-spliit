@@ -66,9 +66,12 @@ export function ExpenseCard({
     expense.originalAmount != null &&
     expense.originalCurrency &&
     expense.originalCurrency !== currency.code
-      ? formatCurrency(
+      ? (expense.kind === 'INCOME' ? '+' : '') +
+        formatCurrency(
           getCurrency(expense.originalCurrency, locale),
-          expense.originalAmount,
+          expense.kind === 'INCOME'
+            ? Math.abs(expense.originalAmount)
+            : expense.originalAmount,
           locale,
         )
       : null
@@ -106,9 +109,12 @@ export function ExpenseCard({
           className={cn(
             'tabular-nums whitespace-nowrap',
             expense.isReimbursement ? 'italic' : 'font-bold',
+            expense.kind === 'INCOME' && 'text-green-600 dark:text-green-500',
           )}
         >
-          {formatCurrency(currency, expense.amount, locale)}
+          {expense.kind === 'INCOME'
+            ? `+${formatCurrency(currency, Math.abs(expense.amount), locale)}`
+            : formatCurrency(currency, expense.amount, locale)}
         </div>
         {originalAmount && (
           <div className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">

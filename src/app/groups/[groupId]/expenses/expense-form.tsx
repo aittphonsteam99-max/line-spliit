@@ -27,6 +27,8 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -74,6 +76,7 @@ import { match } from 'ts-pattern'
 import { DeletePopup } from '../../../../components/delete-popup'
 import { extractCategoryFromTitle } from '../../../../components/expense-form-actions'
 import { Textarea } from '../../../../components/ui/textarea'
+import { applyIncomeSigns } from './income-signs'
 
 /**
  * Keeps only what can be part of a number in the typed value. Given a
@@ -213,18 +216,22 @@ export function ExpenseForm({
   }
   const defaultSplittingOptions = getDefaultSplittingOptions(group)
   const groupCurrency = getCurrencyFromGroup(group)
+  // Income entries are stored with a negative amount (and negative by-amount
+  // shares), but the form always shows and edits the positive value.
+  const unsign = (value: number) =>
+    expense?.kind === 'INCOME' ? Math.abs(value) : value
   const form = useForm<ExpenseFormInput, any, ExpenseFormValues>({
     resolver: zodResolver(expenseFormSchema),
     defaultValues: expense
       ? {
           title: expense.title,
           expenseDate: expense.expenseDate ?? getTodayForDateInput(),
-          amount: amountAsDecimal(expense.amount, groupCurrency),
+          amount: amountAsDecimal(unsign(expense.amount), groupCurrency),
           originalCurrency: expense.originalCurrency ?? group.currencyCode,
           originalAmount:
             expense.originalAmount != null
               ? formatAmountAsDecimal(
-                  expense.originalAmount,
+                  unsign(expense.originalAmount),
                   getCurrency(
                     expense.originalCurrency ?? group.currencyCode,
                     locale,
@@ -239,12 +246,13 @@ export function ExpenseForm({
             participant: participantId,
             shares:
               expense.splitMode === 'BY_AMOUNT'
-                ? amountAsDecimal(shares, groupCurrency)
+                ? amountAsDecimal(unsign(shares), groupCurrency)
                 : (shares / 100).toString(), // Convert to string to ensure consistent handling
           })),
           splitMode: expense.splitMode,
           saveDefaultSplittingOptions: false,
           isReimbursement: expense.isReimbursement,
+          kind: expense.kind,
           documents: expense.documents,
           notes: expense.notes ?? '',
           recurrenceRule: expense.recurrenceRule ?? undefined,
@@ -273,6 +281,7 @@ export function ExpenseForm({
                 : undefined,
             ],
             isReimbursement: true,
+            kind: 'EXPENSE',
             splitMode: defaultSplittingOptions.splitMode,
             saveDefaultSplittingOptions: false,
             documents: [],
@@ -295,6 +304,7 @@ export function ExpenseForm({
             paidFor: defaultSplittingOptions.paidFor,
             paidBy: getSelectedPayer(),
             isReimbursement: false,
+            kind: 'EXPENSE',
             splitMode: defaultSplittingOptions.splitMode,
             saveDefaultSplittingOptions: false,
             documents: searchParams.get('imageUrl')
@@ -346,10 +356,15 @@ export function ExpenseForm({
       // still be saved with a rate but no amount to apply it to.
       delete values.conversionRate
     }
-    return onSubmit(values, activeUserId ?? undefined)
+    // Income is stored negative; a negative expense is saved as income.
+    return onSubmit(applyIncomeSigns(values), activeUserId ?? undefined)
   }
 
-  const [isIncome, setIsIncome] = useState(Number(form.getValues().amount) < 0)
+  const isIncome = form.watch('kind') === 'INCOME'
+  const changeKind = (income: boolean) => {
+    form.setValue('kind', income ? 'INCOME' : 'EXPENSE')
+    if (income) form.setValue('isReimbursement', false)
+  }
   // How the user last touched each participant's share. An 'edited' amount is
   // kept as typed; every other participant takes an equal part of what is
   // left. A 'cleared' participant (the input was emptied) is one of those, but
@@ -490,9 +505,6 @@ export function ExpenseForm({
       )
       if (converted !== null) {
         const v = enforceCurrencyPattern(converted, groupCurrency)
-        const income = Number(v) < 0
-        setIsIncome(income)
-        if (income) form.setValue('isReimbursement', false)
         form.setValue('amount', Number(v))
       }
     }
@@ -635,6 +647,35 @@ export function ExpenseForm({
             </CardTitle>
           </CardHeader>
           <CardContent className="grid sm:grid-cols-2 gap-6">
+            <FormField
+              control={form.control}
+              name="kind"
+              render={({ field }) => (
+                <FormItem className="sm:col-span-2">
+                  <FormControl>
+                    <RadioGroup
+                      className="flex gap-4"
+                      value={field.value}
+                      onValueChange={(value) => changeKind(value === 'INCOME')}
+                      aria-label={t('kindField.label')}
+                    >
+                      <div className="flex items-center gap-2">
+                        <RadioGroupItem value="EXPENSE" id="kind-expense" />
+                        <Label htmlFor="kind-expense">
+                          {t('kindField.expense')}
+                        </Label>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <RadioGroupItem value="INCOME" id="kind-income" />
+                        <Label htmlFor="kind-income">
+                          {t('kindField.income')}
+                        </Label>
+                      </div>
+                    </RadioGroup>
+                  </FormControl>
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="title"
@@ -911,9 +952,6 @@ export function ExpenseForm({
                             event.target.value,
                             groupCurrency,
                           )
-                          const income = Number(v) < 0
-                          setIsIncome(income)
-                          if (income) form.setValue('isReimbursement', false)
                           onChange(v)
                         }}
                         onFocus={(e) => {
@@ -1171,6 +1209,7 @@ export function ExpenseForm({
                                           // with) makes the amounts here match
                                           // the balances tab once saved.
                                           id: expense?.id ?? expenseId,
+                                          kind: isIncome ? 'INCOME' : 'EXPENSE',
                                           amount: amountAsMinorUnits(
                                             Number(form.watch('amount')),
                                             groupCurrency,

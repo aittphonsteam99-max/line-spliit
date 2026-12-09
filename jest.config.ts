@@ -13,6 +13,8 @@ const config: Config = {
   // Jest's default testMatch would pick up the Playwright specs in e2e/, which
   // must be run with `npx playwright test` instead.
   testPathIgnorePatterns: ['<rootDir>/node_modules/', '<rootDir>/e2e/'],
+  // SWC rewrites `@/` in imports only; jest.mock('@/...') needs the mapper.
+  moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
   // Add more setup options before each test is run
   // setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
 }
@@ -25,6 +27,13 @@ const config: Config = {
 // second, so nothing is scoped to date-handling tests.
 const jestConfig = async (): Promise<Config> => {
   const project = await createJestConfig(config)()
+  // @formatjs/* (used by the locale matcher) ships ESM only: let SWC compile it.
+  project.transformIgnorePatterns = (project.transformIgnorePatterns ?? []).map(
+    (pattern) =>
+      pattern.startsWith('/node_modules/')
+        ? '/node_modules/(?!(@formatjs)/)'
+        : pattern,
+  )
   return {
     coverageProvider: 'v8',
     projects: [
